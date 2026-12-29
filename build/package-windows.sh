@@ -11,8 +11,9 @@ trap 'rm -f "$RES"' EXIT
 env -u GOOS -u GOARCH go run github.com/tc-hib/go-winres@v0.3.3 make --in build/winres/winres.json --arch amd64 \
   --file-version "$VERSION" --product-version "$VERSION" --out rsrc
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=$VERSION" -o "$OUT/百子櫃.exe" .
+env -u GOOS -u GOARCH go run ./build/licenses "$OUT/LICENSES.txt"
 PY=$(command -v python3 || command -v python)
 "$PY" -c 'import sys, zipfile
-with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z: z.write(sys.argv[2], "百子櫃.exe")' dist/baizigui-windows.zip "$OUT/百子櫃.exe"
+with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z: z.write(sys.argv[2], "百子櫃.exe"); z.write(sys.argv[3], "LICENSES.txt")' dist/baizigui-windows.zip "$OUT/百子櫃.exe" "$OUT/LICENSES.txt"
 ls -lh "$OUT" dist/baizigui-windows.zip
 sha256sum "$OUT/百子櫃.exe"
