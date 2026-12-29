@@ -57,7 +57,7 @@ def wait(f, s=15):
     while time.time() < end:
         if v := f():
             return v
-        time.sleep(0.2)
+        time.sleep(0.01)
     return f()
 
 
