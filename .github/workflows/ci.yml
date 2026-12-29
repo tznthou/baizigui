@@ -11,7 +11,7 @@ on:
         options: [all, windows, mac]
         default: all
       bench:
-        description: 和哪幾版比速度和記憶體（例如 v0.4.2，留空就不比）
+        description: 和哪幾版比速度和記憶體（例如 v0.3.2 v0.4.0，留空就不比）
         default: ''
 permissions:
   contents: read

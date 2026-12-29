@@ -291,8 +291,8 @@ baizigui/
 
 Released under the [MIT](LICENSE) license.
 
-The Go packages it uses carry their own licenses, collected in `LICENSES.txt`: inside the zip on Windows, and under "Show Package Contents" → `Contents/Resources` in the Mac app.
+The Go packages it uses carry their own licenses, collected in `LICENSES.txt`: inside the zip on Windows, and under "Show Package Contents" → `Contents/Resources` in the Mac app. 0.4.2 and earlier do not include it in the download; get it separately from each release page.
 
 ## Author
 
-[@tznthou](https://github.com/tznthou)
+子超 - [@tznthou](https://github.com/tznthou)
