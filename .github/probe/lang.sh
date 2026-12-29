@@ -10,9 +10,15 @@ try() { # 名稱 程式 參數…
   sleep 5; screencapture -x $n.png; pkill -x osascript; sleep 0.5; echo "== $n: $(tr '\n' ' ' < o)"
   sips -Z 900 -s format jpeg -s formatOptions 45 $n.png --out $n.jpg >/dev/null; echo "B64BEGIN $n"; base64 -b 4000 -i $n.jpg; echo B64END
 }
+shot() { screencapture -x $1.png; sips -Z 900 -s format jpeg -s formatOptions 45 $1.png --out $1.jpg >/dev/null; echo "B64BEGIN $1"; base64 -b 4000 -i $1.jpg; echo B64END; }
 E=A=1
+ps ax -o pid,lstart,command | grep -i "openAndSave" | grep -v grep
 try base "$U$SHOW"
-try mixed "$F const i=\$.NSBundle.mainBundle.infoDictionary;i.setObjectForKey(true,'CFBundleAllowMixedLocalizations');$U$SHOW"
-try locs "$F const i=\$.NSBundle.mainBundle.infoDictionary;i.setObjectForKey(\$(['zh-Hant','zh_TW','en']),'CFBundleLocalizations');i.setObjectForKey(\$('zh_TW'),'CFBundleDevelopmentRegion');$U$SHOW"
-E=CFProcessPath=/tmp/T.app/Contents/MacOS/t
-try procpath "$U$SHOW"
+# 對照：系統自己的 App 在同樣環境打開的視窗是什麼語言
+open -a TextEdit; sleep 4; osascript -e 'tell application "TextEdit" to activate' -e 'tell application "System Events" to keystroke "o" using command down'; sleep 4; shot textedit; pkill -x TextEdit
+ps ax -o pid,lstart,command | grep -i "openAndSave" | grep -v grep
+# 重開相關服務，讓它們讀到新的語言
+killall cfprefsd; pkill -f openAndSavePanelService; pkill -f ViewBridgeAuxiliary; killall Finder; sleep 3
+try fresh "$U$SHOW"
+open -a TextEdit; sleep 4; osascript -e 'tell application "TextEdit" to activate' -e 'tell application "System Events" to keystroke "o" using command down'; sleep 4; shot textedit2
+true
