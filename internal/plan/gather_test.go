@@ -225,3 +225,52 @@ func TestSettle收尾(t *testing.T) {
 		}
 	}
 }
+
+func settled(t *testing.T, d string, change func(), picks ...Pick) map[string]string {
+	t.Helper()
+	p, err := Gather(context.Background(), d, "", picks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range p.Items {
+		it.Drawer = "發票"
+	}
+	change()
+	if err := p.Settle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]string{}
+	for _, it := range p.Items {
+		m[filepath.ToSlash(it.Rel)] = it.Drawer
+	}
+	return m
+}
+
+// 使用者只說要把外面的收進來，早就收好的不能動，就算裡面有兩份一樣的。
+func TestSettle不動抽屜裡原有的(t *testing.T) {
+	d := t.TempDir()
+	put(t, filepath.Join(d, "發票/a.pdf"), "一樣")
+	put(t, filepath.Join(d, "發票/a 副本.pdf"), "一樣")
+	put(t, filepath.Join(d, "甲/a.pdf"), "一樣")
+	got := settled(t, d, func() {}, Pick{"發票", true}, Pick{"甲", true})
+	if got["發票/a.pdf"] != "" || got["發票/a 副本.pdf"] != "" || got["甲/a.pdf"] != Hold {
+		t.Errorf("%v", got)
+	}
+}
+
+// 列出清單之後才改過的檔案，內容已經不是當時那一份，不能拿來認定重複。
+func TestSettle不拿變動過的檔案認重複(t *testing.T) {
+	d := t.TempDir()
+	put(t, filepath.Join(d, "甲/a.pdf"), "一樣")
+	put(t, filepath.Join(d, "乙/a.pdf"), "不同")
+	got := settled(t, d, func() {
+		put(t, filepath.Join(d, "乙/a.pdf"), "一樣")
+		old := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(filepath.Join(d, "乙/a.pdf"), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}, Pick{"甲", true}, Pick{"乙", true})
+	if got["甲/a.pdf"] != "發票" || got["乙/a.pdf"] != "發票" {
+		t.Errorf("%v", got)
+	}
+}
