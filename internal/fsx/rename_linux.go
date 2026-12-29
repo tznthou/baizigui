@@ -7,8 +7,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-var errUnsupported = errors.New("unsupported")
-
 func renameExcl(oldPath, newPath string) error {
 	err := unix.Renameat2(unix.AT_FDCWD, oldPath, unix.AT_FDCWD, newPath, unix.RENAME_NOREPLACE)
 	if err == nil {

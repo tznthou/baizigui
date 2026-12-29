@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -114,6 +115,37 @@ func TestCleanDrawer(t *testing.T) {
 	}
 }
 
+func TestWindows不收的抽屜名稱(t *testing.T) {
+	for _, bad := range []string{"a?", "a*", "<a", "a>", "a|b", `a"b`, "a.", "a..", "CON", "con", "nul.txt", "COM1", "lpt9.x", "AUX .y", "com¹"} {
+		if windowsName(bad) {
+			t.Errorf("%q 應該不收", bad)
+		}
+	}
+	for _, ok := range []string{"發票", "v1.2 資料", "CONTRACT", "com", "COM10", "公司 CON", "null", "a.b"} {
+		if !windowsName(ok) {
+			t.Errorf("%q 應該可以用", ok)
+		}
+	}
+	if _, err := CleanDrawer("這是什麼?"); (err != nil) != (runtime.GOOS == "windows") {
+		t.Errorf("只有 Windows 要擋：%v", err)
+	}
+}
+
+func Test捷徑檔不拿來分(t *testing.T) {
+	d := t.TempDir()
+	data := strings.Repeat("x", minDup)
+	for _, n := range []string{"Word.lnk", "Excel.LNK", "官網.url", "a.txt"} {
+		put(t, filepath.Join(d, n), data)
+	}
+	p, err := Sort(context.Background(), d)
+	if err != nil || len(p.Items) != 1 || p.Skipped != 3 {
+		t.Errorf("%+v %v", p, err)
+	}
+	if p, err = Clean(context.Background(), d, "", time.Now(), nil); err != nil || len(p.Items) != 0 {
+		t.Errorf("%+v %v", p, err)
+	}
+}
+
 func TestMatchFolder不分大小寫與組合字(t *testing.T) {
 	if got := MatchFolder("photos", []string{"Photos"}); got != "Photos" {
 		t.Error(got)
@@ -164,9 +196,26 @@ func TestClean找重複(t *testing.T) {
 		t.Fatalf("得到 %v", got)
 	}
 	for _, it := range p.Items {
-		if it.Rel == "原圖 (1).jpg" && it.KeepRel != "相簿/原圖.jpg" && it.KeepRel != "硬連結.jpg" {
+		if it.Rel == "原圖 (1).jpg" && it.KeepRel != filepath.FromSlash("相簿/原圖.jpg") && it.KeepRel != "硬連結.jpg" {
 			t.Errorf("保留的是 %q", it.KeepRel)
 		}
+	}
+}
+
+// 從家目錄開始找時，App 自己的資料不能被當成重複檔搬走。
+func TestClean不碰App的資料(t *testing.T) {
+	home := t.TempDir()
+	lib := "Library"
+	if runtime.GOOS == "windows" {
+		lib = "AppData"
+	}
+	data := strings.Repeat("x", minDup)
+	for _, n := range []string{lib + "/App/a.db", lib + "/App/b.db", "照片/a.jpg", "照片/b.jpg"} {
+		put(t, filepath.Join(home, n), data)
+	}
+	p, err := Clean(context.Background(), home, home, time.Now(), nil)
+	if err != nil || len(p.Items) != 1 || !strings.HasPrefix(p.Items[0].Rel, "照片") || !strings.HasPrefix(p.Items[0].KeepRel, "照片") {
+		t.Errorf("%+v %v", p, err)
 	}
 }
 
@@ -213,7 +262,11 @@ func Test不處理無法記錄的檔名(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(d, "a.bin"), data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(d, "b\xff.bin"), data, 0o644); err != nil {
+	bad := "b\xff.bin"
+	if runtime.GOOS == "windows" {
+		bad = "b\xed\xa0\x80.bin" // 落單的 UTF-16 代理字元，NTFS 收得下，但不是合格的文字
+	}
+	if err := os.WriteFile(filepath.Join(d, bad), data, 0o644); err != nil {
 		t.Skip(err)
 	}
 	p, err := Clean(context.Background(), d, "/none", time.Now(), nil)

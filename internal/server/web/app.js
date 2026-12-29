@@ -18,6 +18,8 @@ async function redeem() {
 }
 
 /* ---------- 小工具 ---------- */
+const onMac = () => st.info.os === 'darwin';
+const onWin = () => st.info.os === 'windows';
 // 檔名裡的方向控制字元會讓 gpj.exe 看起來像 exe.jpg，換行也會把版面弄亂；顯示時換成看得見的記號。
 const vis = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '\u2327');
 function el(tag, props, ...kids) {
@@ -142,17 +144,20 @@ async function enter(path) {
     if (e.status === 400 || e.status === 409) openFolder(path); else toast(e.message);
   }
 }
-function pretty(p) { const h = st.info.home; return p === h ? '~' : p.startsWith(h + '/') ? '~' + p.slice(h.length) : p; }
+// Windows 的人不用 ~ 代表家目錄，所以顯示完整路徑。
+function pretty(p) { const h = st.info.home; if (onWin()) return p; return p === h ? '~' : p.startsWith(h + '/') ? '~' + p.slice(h.length) : p; }
 
 function setMap(m) {
   st.map = m;
   $('path').value = pretty(m.path);
   for (const b of $('places').children) b.setAttribute('aria-current', String(b.dataset.path === st.root));
-  const base = st.root === '/' ? '' : st.root;
-  const parts = m.path === st.root ? [] : m.path.slice(base.length + 1).split('/');
-  const crumbs = [el('li', {}, crumb(pretty(st.root), st.root, !parts.length))];
+  const sep = st.info.sep, base = st.root.endsWith(sep) ? st.root.slice(0, -1) : st.root; // 磁碟最上層（/ 或 C:\）自己就帶分隔字元
+  const parts = m.path === st.root ? [] : m.path.slice(base.length + 1).split(sep);
+  // Windows 的完整路徑很長，放在這裡會被截掉尾巴；上面的輸入框已經有完整的，這裡只留資料夾名稱。
+  const top = onWin() ? base.split(sep).pop() : pretty(st.root);
+  const crumbs = [el('li', {}, crumb(top, st.root, !parts.length))];
   let p = base;
-  parts.forEach((x, i) => { p += '/' + x; crumbs.push(el('li', {}, crumb(x, p, i === parts.length - 1))); });
+  parts.forEach((x, i) => { p += sep + x; crumbs.push(el('li', {}, crumb(x, p, i === parts.length - 1))); });
   $('crumbs').replaceChildren(...crumbs);
   $('total').textContent = size(m.size);
   $('count').textContent = num(m.files) + ' 個檔案';
@@ -226,7 +231,7 @@ function drawTiles() {
     b.addEventListener('mouseenter', tell);
     b.addEventListener('focus', tell);
     b.addEventListener('click', () => (open ? enter(t.path) : tell()));
-    if (st.info.mac && t.path) b.addEventListener('dblclick', () => open || reveal(t.path));
+    if ((onMac() || onWin()) && t.path) b.addEventListener('dblclick', () => open || reveal(t.path));
     return b;
   }));
   if (at >= 0) box.children[at].focus({ preventScroll: true });
@@ -297,7 +302,7 @@ function drawPlan() {
   if (!gs.some((g) => g.name === st.open)) st.open = gs[0].name;
   const moving = st.plan.items.filter((i) => i.drawer !== STAY), bytes = moving.reduce((s, i) => s + i.alloc, 0);
   $('plan-title').textContent = clean ? `找到 ${num(st.plan.items.length)} 個可以清掉的檔案` : `${num(st.plan.items.length)} 個檔案，這樣分好嗎？`;
-  $('plan-sub').textContent = clean ? '會先移到「待清理」，不會刪除。確認用不到後，由你在 Finder 刪掉。' : '點抽屜看內容，把檔案拖到別的抽屜就能改。';
+  $('plan-sub').textContent = clean ? `會先移到「待清理」，不會刪除。確認用不到後，由你在${onWin() ? '檔案總管' : ' Finder '}刪掉。` : '點抽屜看內容，把檔案拖到別的抽屜就能改。';
   $('cabinet').replaceChildren(...gs.map((g) => {
     const isNew = g.name !== STAY && !st.plan.folders.includes(g.name) && !clean;
     const b = el('button', { class: 'drawer' + (g.name === STAY ? ' stay' : ''), 'aria-pressed': String(g.name === st.open), title: title(g.name), onclick: () => { st.open = g.name; st.picked.clear(); drawPlan(); } },
@@ -326,6 +331,7 @@ function checkName(raw, self) {
   if (!n) return [null, '抽屜要有名稱'];
   if (n.startsWith('.') || /[/\\:]/.test(n)) return [null, '抽屜名稱不能用句點開頭，也不能有斜線、反斜線或冒號'];
   if (n.startsWith('~')) return [null, '抽屜名稱不能用 ~ 開頭'];
+  if (onWin() && (/[<>"|?*]/.test(n) || n.endsWith('.') || /^(con|prn|aux|nul|(com|lpt)[0-9])\s*(\.|$)/i.test(n))) return [null, 'Windows 不准這個名稱：不能有 < > " | ? *，結尾不能是句點，也不能是 CON、NUL 這類保留名稱'];
   if (n === title(STAY)) return [null, '「留在原地」是保留名稱，換一個吧'];
   const known = [...st.plan.folders, ...groups().map((g) => g.name)].filter((x) => x && x !== self);
   return [known.find((x) => fold(x) === fold(n)) || n, null];
@@ -400,7 +406,7 @@ function drawTray(g) {
   const row = (it) => {
     const ext = it.name.includes('.') ? it.name.split('.').pop().slice(0, 5).toUpperCase() : '檔案';
     const pic = el('div', { class: 'pic k-' + it.kind }, ext);
-    if (it.kind === 'image' || (st.info.mac && it.kind !== 'archive' && it.kind !== 'other')) {
+    if (it.kind === 'image' || (onMac() && it.kind !== 'archive' && it.kind !== 'other')) {
       pic.dataset.src = `/api/thumb?plan=${st.plan.id}&id=${it.id}`;
       thumbs.see.observe(pic);
     }
@@ -433,7 +439,7 @@ $('apply').onclick = async () => {
 function finish(r, kind) {
   st.batch = r.batch;
   $('done-title').textContent = r.moved ? (kind === 'clean' ? `${num(r.moved)} 個檔案移到「待清理」了` : kind === 'undo' ? `${num(r.moved)} 個檔案回到原位了` : `${num(r.moved)} 個檔案收進 ${num(r.drawers)} 個抽屜了`) : '沒有移動任何檔案';
-  $('done-sub').textContent = kind === 'clean' && r.moved ? `確認用不到後，到 Finder 把「待清理」丟進垃圾桶，最多騰出 ${size(r.bytes)}。` : kind === 'undo' || !r.moved ? '' : '不滿意的話可以全部復原，之後也能在「紀錄」裡復原。';
+  $('done-sub').textContent = kind === 'clean' && r.moved ? `確認用不到後，${onWin() ? '到檔案總管把「待清理」丟進資源回收筒並清空' : '到 Finder 把「待清理」丟進垃圾桶'}，最多騰出 ${size(r.bytes)}。` : kind === 'undo' || !r.moved ? '' : '不滿意的話可以全部復原，之後也能在「紀錄」裡復原。';
   $('done-fail').replaceChildren(...(r.failed.length ? [el('p', {}, `有 ${num(r.failed.length)} 個沒有搬：`), el('ul', { class: 'fails' }, ...r.failed.map((f) => el('li', {}, `${f.name}：${f.reason}`)))] : []));
   $('done-undo').hidden = kind === 'undo' || !r.moved;
   show('done');
@@ -464,7 +470,7 @@ function fillSettings(p) {
   $('s-base-row').hidden = p === 'anthropic';
   $('s-base').value = f.baseURL; $('s-model').value = f.model; $('s-key').value = '';
   $('s-key').placeholder = f.hasKey ? '已存好，留空就沿用' : '';
-  $('s-key-hint').textContent = p === 'anthropic' ? '用 ant auth login 登入過的話可以留空。金鑰只存在這台 Mac。' : p === 'ollama' ? '本機模型通常不用填。' : p === 'deepseek' ? '金鑰只存在這台 Mac。檔名會送到 DeepSeek，他們的隱私政策說資料存放在中國。' : '金鑰只存在這台 Mac。換了服務網址就要重新填。';
+  $('s-key-hint').textContent = p === 'anthropic' ? '用 ant auth login 登入過的話可以留空。金鑰只存在這台電腦。' : p === 'ollama' ? '本機模型通常不用填。' : p === 'deepseek' ? '金鑰只存在這台電腦。檔名會送到 DeepSeek，他們的隱私政策說資料存放在中國。' : '金鑰只存在這台電腦。換了服務網址就要重新填。';
   $('s-clear').checked = false; $('s-clear-row').hidden = !f.hasKey;
   $('s-models').replaceChildren(); say('');
 }
@@ -503,6 +509,7 @@ $('quit').onclick = async () => {
 (async () => {
   $('v-home').querySelector('.deco').append(...['相片', '發票', '講義', '截圖', '合約', '影片', '安裝檔', '設計稿', '其他'].map((t) => el('div', { class: 'drawer' }, el('span', { class: 'tag' }, t))));
   try { await redeem(); st.info = await api('state'); } catch (e) { toast(e.message); return; }
+  if (onWin()) $('path').placeholder = `輸入資料夾路徑，例如 ${st.info.home}\\Downloads`;
   $('pref').value = st.info.settings.preference || '';
   $('places').replaceChildren(...st.info.places.map((p) => { const b = el('button', { onclick: () => st.abort || openFolder(p.path) }, p.name); b.dataset.path = p.path; return b; }));
   syncAI();

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"baizigui/internal/kind"
@@ -43,7 +44,11 @@ func TestRun(t *testing.T) {
 	if r.Files != 6 {
 		t.Errorf("檔案數 = %d", r.Files)
 	}
-	if r.Size < 120<<10 || r.Size > 140<<10 {
+	want := int64(120 << 10)
+	if runtime.GOOS == "windows" {
+		want += 64 << 10 // Windows 上為了速度不查硬連結
+	}
+	if r.Size < want || r.Size > want+20<<10 {
 		t.Errorf("大小 = %d，硬連結應該只算一次", r.Size)
 	}
 	if r.Main() != kind.Media {

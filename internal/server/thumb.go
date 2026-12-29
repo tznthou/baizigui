@@ -28,7 +28,7 @@ const (
 var errNoThumb = errors.New("這種檔案沒有預覽")
 
 // thumbnail 產生預覽圖。macOS 交給系統的 Quick Look（另開行程，做完就釋放記憶體），
-// 其他情況只解碼不太大的 JPEG、PNG、GIF。
+// 其他情況（包括 Windows）只解碼不太大的 JPEG、PNG、GIF。
 func thumbnail(ctx context.Context, path string) ([]byte, string, error) {
 	if runtime.GOOS == "darwin" {
 		if b, err := quickLook(ctx, "/usr/bin/qlmanage", path); err == nil {

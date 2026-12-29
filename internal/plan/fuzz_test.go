@@ -16,7 +16,8 @@ func FuzzCleanDrawer(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if filepath.Dir(filepath.Join("/r", n)) != "/r" || filepath.Join("/r", n) == "/r" || strings.HasPrefix(n, ".") || len(n) > 120 {
+		root := filepath.FromSlash("/r")
+		if filepath.Dir(filepath.Join(root, n)) != root || filepath.Join(root, n) == root || strings.HasPrefix(n, ".") || len(n) > 120 {
 			t.Fatalf("%q 變成 %q，跑出根目錄", s, n)
 		}
 		if again, err := CleanDrawer(n); err != nil || again != n {

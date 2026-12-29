@@ -9,9 +9,11 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,13 +21,14 @@ import (
 	"time"
 
 	"baizigui/internal/ai"
+	"baizigui/internal/fsx"
 )
 
 const host = "127.0.0.1:4321"
 
 func start(t *testing.T) (*Server, string) {
 	t.Helper()
-	home, err := filepath.EvalSymlinks(t.TempDir())
+	home, err := fsx.Resolve(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,12 +232,16 @@ func Test掃描提案套用復原(t *testing.T) {
 
 func Test不能整理的地方(t *testing.T) {
 	s, home := start(t)
-	put(t, filepath.Join(home, "Library/x.txt"), "1")
+	lib, sys := "Library", []string{"/", "/usr"}
+	if runtime.GOOS == "windows" {
+		lib, sys = "AppData", []string{`C:\`, `C:\Windows`, `c:\windows\system32`, `C:\PROGRA~1`, `"C:\Windows"`, `\\?\C:\Windows`, "C:"}
+	}
+	put(t, filepath.Join(home, lib, "x.txt"), "1")
 	put(t, filepath.Join(home, "code/go.mod"), "1")
-	if err := os.Symlink(filepath.Join(home, "Library"), filepath.Join(home, "捷徑")); err != nil {
+	if err := os.Symlink(filepath.Join(home, lib), filepath.Join(home, "捷徑")); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{filepath.Join(home, "Library"), filepath.Join(home, "code"), filepath.Join(home, "捷徑"), "/", "/usr"} {
+	for _, p := range append(sys, filepath.Join(home, lib), filepath.Join(home, "code"), filepath.Join(home, "捷徑")) {
 		for _, api := range []string{"/api/plan", "/api/clean"} {
 			if w := call(s, "POST", api, map[string]any{"path": p}, nil); w.Code != 403 {
 				t.Errorf("%s %s：%d", api, p, w.Code)
@@ -252,15 +259,15 @@ func Test地圖不能走出掃描範圍(t *testing.T) {
 	s, home := start(t)
 	put(t, filepath.Join(home, "a/b/c/d.txt"), "1")
 	put(t, filepath.Join(home, "z/x.txt"), "1")
-	if w := call(s, "GET", "/api/map?path="+home, nil, nil); w.Code != 409 {
+	if w := call(s, "GET", "/api/map?path="+url.QueryEscape(home), nil, nil); w.Code != 409 {
 		t.Errorf("還沒掃描：%d", w.Code)
 	}
 	call(s, "POST", "/api/scan", map[string]string{"path": filepath.Join(home, "a")}, nil)
-	if m := decode(t, call(s, "GET", "/api/map?path="+filepath.Join(home, "a/b/c"), nil, nil)); m["loose"] != 1.0 {
+	if m := decode(t, call(s, "GET", "/api/map?path="+url.QueryEscape(filepath.Join(home, "a/b/c")), nil, nil)); m["loose"] != 1.0 {
 		t.Errorf("省略過的資料夾應該重新掃：%v", m)
 	}
-	for _, p := range []string{home, filepath.Join(home, "z"), "/etc"} {
-		if w := call(s, "GET", "/api/map?path="+p, nil, nil); w.Code != 400 {
+	for _, p := range []string{home, filepath.Join(home, "z"), filepath.Dir(home)} {
+		if w := call(s, "GET", "/api/map?path="+url.QueryEscape(p), nil, nil); w.Code != 400 {
 			t.Errorf("%s：%d", p, w.Code)
 		}
 	}
@@ -277,7 +284,7 @@ func Test金鑰不外洩也不會送到新網址(t *testing.T) {
 		t.Error("state 洩漏金鑰")
 	}
 	fi, err := os.Stat(filepath.Join(s.opt.DataDir, "config.json"))
-	if err != nil || fi.Mode().Perm() != 0o600 {
+	if err != nil || fi.Mode().Perm() != 0o600 && runtime.GOOS != "windows" { // Windows 靠資料夾的存取控制
 		t.Errorf("設定檔權限 %v %v", fi, err)
 	}
 	set(map[string]any{"provider": "openai", "model": "m2"})
@@ -386,6 +393,9 @@ func Test縮圖(t *testing.T) {
 	put(t, filepath.Join(d, "bad.png"), "不是圖")
 	if _, err := decodeThumb(filepath.Join(d, "bad.png")); err == nil {
 		t.Error("壞圖應該失敗")
+	}
+	if runtime.GOOS == "windows" {
+		return // Quick Look 只有 Mac 有
 	}
 	tool := filepath.Join(d, "ql")
 	put(t, tool, "#!/bin/sh\n# -t -s 240 -o DIR FILE\nprintf PNG > \"$5/x.png\"\n")

@@ -103,7 +103,7 @@ func (j *journal) write(l line) error {
 // intend 記下接下來要搬什麼，並確定已經寫進磁碟。沒有這一步，斷電時檔案搬了、紀錄卻可能還沒落地。
 func (j *journal) intend(steps ...*step) error {
 	for _, s := range steps {
-		st := fsx.StatOf(s.fi)
+		st := fsx.StatOf(s.src, s.fi)
 		if err := j.write(line{Op: "try", N: s.n, From: s.src, To: s.dst, Size: s.fi.Size(), Dev: st.Dev, Ino: st.Ino}); err != nil {
 			return unwritable(err)
 		}
@@ -129,7 +129,7 @@ func (s *step) check(root string) error {
 	if err != nil {
 		return errors.New("檔案已經不在原本的位置")
 	}
-	if !s.it.Same(fi) {
+	if !s.it.Same(s.src, fi) {
 		return errors.New("提案之後檔案有變動，先不搬")
 	}
 	if s.it.KeepRel != "" {
@@ -347,12 +347,9 @@ func explain(err error) string {
 		return "沒有權限搬動"
 	case errors.Is(err, fs.ErrNotExist):
 		return "檔案已經不在原本的位置"
-	case strings.Contains(err.Error(), "cross-device"):
-		return "抽屜在另一顆磁碟上，不能直接搬"
-	case strings.Contains(err.Error(), "no space"):
-		return "磁碟沒有空間了"
-	case strings.Contains(err.Error(), "name too long"):
-		return "檔名太長"
+	}
+	if s := fsx.Explain(err); s != "" {
+		return s
 	}
 	return err.Error()
 }
@@ -376,8 +373,8 @@ func (o *op) is(path string) (os.FileInfo, bool) {
 	if err != nil {
 		return nil, false
 	}
-	st := fsx.StatOf(fi)
-	return fi, fi.Mode().IsRegular() && st.Ino == o.try.Ino && (st.Dev == o.try.Dev || fi.Size() == o.try.Size)
+	st := fsx.StatOf(path, fi)
+	return fi, fsx.Regular(path, fi) && st.Ino != 0 && st.Ino == o.try.Ino && (st.Dev == o.try.Dev || fi.Size() == o.try.Size)
 }
 
 type record struct {
@@ -449,7 +446,7 @@ func (m *Mover) load(id string) (*record, error) {
 	for _, o := range r.ops {
 		if !o.done && !o.back {
 			if fi, ok := o.is(o.try.To); ok {
-				o.done, o.size = true, fsx.StatOf(fi).Alloc
+				o.done, o.size = true, fsx.Usage(o.try.To, fi).Alloc
 			}
 		}
 	}
@@ -459,10 +456,11 @@ func (m *Mover) load(id string) (*record, error) {
 // plain 確認 root 到 dir 之間都是真的資料夾。中間若被換成捷徑，搬過去就會跑到別的地方。
 func plain(root, dir string) error {
 	rel, err := filepath.Rel(root, dir)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+	if err != nil || !filepath.IsLocal(rel) {
 		return errors.New("紀錄裡的位置不對，先不動它")
 	}
-	for p := dir; p != root; p = filepath.Dir(p) {
+	for ; rel != "."; rel = filepath.Dir(rel) {
+		p := filepath.Join(root, rel)
 		fi, err := os.Lstat(p)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -536,7 +534,7 @@ func (o *op) putBack(root string) error {
 	if err != nil {
 		return errors.New("檔案已經不在抽屜裡")
 	}
-	if !fi.Mode().IsRegular() {
+	if !fsx.Regular(o.try.To, fi) {
 		return errors.New("抽屜裡的同名項目已經不是原本的檔案")
 	}
 	if err := os.MkdirAll(filepath.Dir(o.try.From), 0o755); err != nil {

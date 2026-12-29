@@ -19,8 +19,8 @@
   --k-archive: #bf4e48;
   --k-code: #803e89;
   --k-other: #a9bbbf;
-  --serif: "Songti TC", "LiSong Pro", "Noto Serif CJK TC", "Noto Serif TC", serif;
-  --sans: "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC", sans-serif;
+  --serif: "Songti TC", "LiSong Pro", "Noto Serif CJK TC", "Noto Serif TC", "Microsoft JhengHei", serif;
+  --sans: "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
   --ease: cubic-bezier(.25, 1, .5, 1);
   color-scheme: light;
 }

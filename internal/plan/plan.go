@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -58,14 +60,14 @@ type Plan struct {
 	Notes     []string `json:"notes"`
 }
 
-// Same 判斷檔案是不是還是提案當下的那一個。
-func (it *Item) Same(fi os.FileInfo) bool {
-	st := fsx.StatOf(fi)
-	return fi.Mode().IsRegular() && fi.Size() == it.Size && fi.ModTime().Equal(it.Mod) && st.Dev == it.Dev && st.Ino == it.Ino
+// Same 判斷 path 上的檔案是不是還是提案當下的那一個。
+func (it *Item) Same(path string, fi os.FileInfo) bool {
+	st := fsx.StatOf(path, fi)
+	return fsx.Regular(path, fi) && fi.Size() == it.Size && fi.ModTime().Equal(it.Mod) && st.Dev == it.Dev && st.Ino == it.Ino
 }
 
-func newItem(id int, rel string, fi os.FileInfo) *Item {
-	st := fsx.StatOf(fi)
+func newItem(id int, root, rel string, fi os.FileInfo) *Item {
+	st := fsx.StatOf(filepath.Join(root, rel), fi)
 	return &Item{
 		ID: id, Rel: rel, Name: fi.Name(), Size: fi.Size(), Alloc: st.Alloc, Mod: fi.ModTime(),
 		Kind: kind.Of(fi.Name()).String(), Source: "rule", Dev: st.Dev, Ino: st.Ino,
@@ -92,13 +94,21 @@ func Sort(ctx context.Context, root string) (*Plan, error) {
 			if hidden(name) {
 				continue
 			}
+			fi, err := e.Info()
+			if err != nil {
+				p.Skipped++
+				continue
+			}
+			if fsx.Hidden(fi) {
+				continue
+			}
 			if e.IsDir() {
 				if !kind.IsPackage(name) {
 					p.Folders = append(p.Folders, name)
 				}
 				continue
 			}
-			if !e.Type().IsRegular() || kind.Partial(name) || !utf8.ValidString(name) {
+			if !fsx.Regular(filepath.Join(root, name), fi) || kind.Partial(name) || kind.Shortcut(name) || !utf8.ValidString(name) {
 				p.Skipped++
 				continue
 			}
@@ -106,12 +116,7 @@ func Sort(ctx context.Context, root string) (*Plan, error) {
 				p.Truncated++
 				continue
 			}
-			fi, err := e.Info()
-			if err != nil {
-				p.Skipped++
-				continue
-			}
-			p.Items = append(p.Items, newItem(0, name, fi))
+			p.Items = append(p.Items, newItem(0, root, name, fi))
 		}
 		if err == io.EOF {
 			break
@@ -233,6 +238,9 @@ func CleanDrawer(name string) (string, error) {
 			return "", errors.New("抽屜名稱含有看不見的控制字元")
 		}
 	}
+	if runtime.GOOS == "windows" && !windowsName(name) {
+		return "", errors.New(`Windows 不准這個名稱：不能有 < > " | ? *，結尾不能是句點，也不能是 CON、NUL 這類保留名稱`)
+	}
 	if len(name) > 120 {
 		return "", errors.New("抽屜名稱太長了")
 	}
@@ -240,6 +248,13 @@ func CleanDrawer(name string) (string, error) {
 		return "", errors.New("抽屜名稱的結尾會讓 macOS 把它當成 App 或套件")
 	}
 	return name, nil
+}
+
+var reserved = regexp.MustCompile(`(?i)^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³])[ ]*(\.|$)`)
+
+// windowsName 檢查 Windows 收不收這個名稱。結尾的句點會被系統默默拿掉，資料夾就對不上紀錄。
+func windowsName(name string) bool {
+	return !strings.ContainsAny(name, `<>"|?*`) && !strings.HasSuffix(name, ".") && !reserved.MatchString(name)
 }
 
 // Rel 把路徑轉成相對於 root 的寫法。
