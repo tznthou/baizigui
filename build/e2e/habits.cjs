@@ -73,7 +73,7 @@ await step('切來切去',async()=>{const go=n=>p.click(`#places button[data-pat
   await go('Desktop');await p.waitForFunction(()=>st.map.path.endsWith('Desktop'));await p.waitForTimeout(2200);await go('Downloads');await p.waitForFunction(()=>st.map.path.endsWith('Downloads')&&st.stale);if(await p.isChecked('#use-ai'))await p.uncheck('#use-ai');await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');ok(await p.isHidden('#toast'),'更新到一半就能去分抽屜');await p.click('#plan-back');await p.waitForFunction(()=>!st.stale);await p.unroute('**/api/scan');await open()});
 
 await step('忙的時候',async()=>{if(!await p.isChecked('#use-ai'))await p.check('#use-ai');await p.uncheck('#use-peek');const w=p.click('#do-plan');await p.waitForSelector('#v-busy:not([hidden])');ok(await p.isDisabled('#open-history')&&await p.isDisabled('#places button')&&await p.isDisabled('#go button'),'忙的時候不能按的按鈕會變灰');await w;await p.click('#skip');await p.waitForSelector('#v-plan:not([hidden])');ok(await p.isEnabled('#open-history'),'忙完就恢復')});
-await p.click('#plan-back').catch(()=>{});await p.uncheck('#use-ai').catch(()=>{});await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');
+if(!process.env.ONLY){await p.click('#plan-back').catch(()=>{});await p.uncheck('#use-ai').catch(()=>{});await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');}
 
 await step('很長的清單',async()=>{
   const big=await p.evaluate(()=>st.plan.items.reduce((m,i)=>(m[i.drawer]=(m[i.drawer]||0)+1,m),{}));const name=Object.entries(big).sort((a,b)=>b[1]-a[1])[0][0];await p.click(`.drawer[data-drawer="${name}"]`);
