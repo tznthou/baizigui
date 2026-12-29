@@ -151,7 +151,7 @@ Measured on GitHub's Mac (5 cores) and Windows (2 cores), alternating between 0.
 | Windows, 100,000 small files | 1.5 s → 0.08 s | 1.5 s → about 0.001 s |
 | Windows, Program Files, 270,000 files | 3.5 s → 1.8 s | 3.4 s → about 0.001 s |
 
-- This is the time the program needs, without the browser's drawing. Files the system has not read since startup take longer.
+- This is the time the program needs, without the browser's drawing. From click to picture, the 100,000-file folder takes about 0.12 to 0.19 s the first time and 0.03 to 0.04 s when going back. Files the system has not read since startup take longer.
 - It reads several folders at once. On both systems it asks for file details in batches.
 - Going back shows the last result right away, then rescans in the background and updates if anything changed.
 - The cost is memory: after viewing five or six large folders, the app itself went from 15 MB to 22 MB on the Mac and from 11 MB to 28 MB on Windows.
