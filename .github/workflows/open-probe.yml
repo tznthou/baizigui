@@ -7,10 +7,13 @@ jobs:
   probe:
     strategy:
       fail-fast: false
-      matrix: { os: [macos-26, macos-26-intel] }
+      matrix:
+        os: [macos-26-intel]
+        s: [fresh, replace, block_then_xattr, trash_button, gone]
+        include: [{ os: macos-26, s: fresh }, { os: macos-26, s: block_then_xattr }]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 8
     env: { GH_TOKEN: "${{ github.token }}" }
     steps:
       - uses: actions/checkout@v4
-      - run: python3 build/open-probe.py
+      - run: python3 build/open-probe.py ${{ matrix.s }}
