@@ -2,6 +2,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -865,7 +866,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 	for _, o := range in.Others {
 		q, err := s.merged(o)
 		if err != nil {
-			fail(w, http.StatusBadRequest, o.Provider+"："+err.Error())
+			fail(w, http.StatusBadRequest, cmp.Or(ai.Titles[o.Provider], "其他服務")+"："+err.Error())
 			return
 		}
 		others[o.Provider] = q

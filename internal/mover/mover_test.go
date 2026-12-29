@@ -231,6 +231,76 @@ func Test正本不在或改過就不搬重複檔(t *testing.T) {
 	}
 }
 
+// 大小和修改時間各自都要把關：只有其中一個變了，也不能把另一份移走。
+func Test正本只變一點也不搬重複檔(t *testing.T) {
+	for name, change := range map[string]func(p string, was os.FileInfo) error{
+		"大小一樣、內容改過": func(p string, was os.FileInfo) error {
+			if err := os.WriteFile(p, []byte("B"), 0o644); err != nil {
+				return err
+			}
+			return os.Chtimes(p, time.Time{}, was.ModTime().Add(time.Hour))
+		},
+		"時間一樣、大小不同": func(p string, was os.FileInfo) error {
+			if err := os.WriteFile(p, []byte("AA"), 0o644); err != nil {
+				return err
+			}
+			return os.Chtimes(p, time.Time{}, was.ModTime())
+		},
+	} {
+		d, m, p := setup(t, map[string]string{"a.txt": "A", "keep.txt": "A"})
+		keep := filepath.Join(d, "keep.txt")
+		fi, err := os.Stat(keep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		it := byName(p)["a.txt"]
+		it.KeepRel, it.KeepSize, it.KeepMod = "keep.txt", fi.Size(), fi.ModTime()
+		if err := change(keep, fi); err != nil {
+			t.Fatal(err)
+		}
+		if r, err := m.Apply(p, []Move{{ID: it.ID, Drawer: plan.Hold}}); err != nil || r.Moved != 0 || len(r.Failed) != 1 {
+			t.Errorf("%s：%+v %v", name, r, err)
+		}
+	}
+}
+
+// 抽屜裡的檔案後來被換成同名的資料夾，復原時不能把那個資料夾搬走。
+func Test復原不搬同名的資料夾(t *testing.T) {
+	d, m, p := setup(t, map[string]string{"a.txt": "A"})
+	r, _ := m.Apply(p, to(p, "文件"))
+	at := filepath.Join(d, "文件/a.txt")
+	if err := os.Remove(at); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(at, "裡面.txt"), "後來")
+	if u, err := m.Undo(r.Batch); err != nil || u.Moved != 0 || len(u.Failed) != 1 {
+		t.Errorf("%+v %v", u, err)
+	}
+	if body(t, filepath.Join(at, "裡面.txt")) != "後來" {
+		t.Error("資料夾被動到")
+	}
+	gone(t, filepath.Join(d, "a.txt"))
+}
+
+// 有些網路磁碟問不到檔案編號。這時認不出誰是誰，不能把別的檔案當成當時那一個。
+func Test問不到檔案編號就不亂認(t *testing.T) {
+	d := t.TempDir()
+	statOf = func(path string, fi os.FileInfo) fsx.Stat {
+		st := fsx.StatOf(path, fi)
+		st.Ino = 0
+		return st
+	}
+	t.Cleanup(func() { statOf = fsx.StatOf })
+	put(t, filepath.Join(d, "文件/a.txt"), "別")
+	o := &op{try: line{To: filepath.Join(d, "文件/a.txt"), Size: 3}}
+	if fi, err := os.Lstat(o.try.To); err != nil || fi.Size() != o.try.Size {
+		t.Fatal(err, fi.Size())
+	}
+	if _, ok := o.is(o.try.To); ok {
+		t.Error("認成同一個檔案")
+	}
+}
+
 // 模擬搬完檔案、還沒寫 done 就斷電。
 func Test斷電後仍可復原(t *testing.T) {
 	d, m, p := setup(t, map[string]string{"a.txt": "A", "b.txt": "B"})

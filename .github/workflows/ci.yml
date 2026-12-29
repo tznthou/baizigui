@@ -1,18 +1,184 @@
 name: CI
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: 要打包哪個平台
+        type: choice
+        options: [all, windows, mac]
+        default: all
+      bench:
+        description: 和哪幾版比速度和記憶體（例如 v0.3.2 v0.4.0，留空就不比）
+        default: ''
 permissions:
   contents: read
 jobs:
-  mut:
+  # main.go 的版號還沒有對應的 tag，合併進 main 後就打包並發布
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      release: ${{ steps.v.outputs.release }}
+      pack: ${{ steps.v.outputs.release == 'true' || github.event_name == 'workflow_dispatch' }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          V=$(sed -n 's/^var version = "\([0-9.]*\)".*/\1/p' main.go); test -n "$V"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+          [ "$GITHUB_EVENT_NAME" = push ] || exit 0
+          rc=0; git ls-remote --exit-code --tags origin "refs/tags/v$V" || rc=$?
+          case $rc in 0) ;; 2) echo "release=true" >> "$GITHUB_OUTPUT" ;; *) exit $rc ;; esac
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./... && GOOS=darwin GOARCH=arm64 go vet ./... && GOOS=windows go vet ./...
+      - run: go test -race ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+  windows:
+    needs: version
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'mac'
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     defaults:
       run: { shell: bash }
     env: { PYTHONUTF8: "1" }
     steps:
-      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
-      - run: J=2 LANES="$(cygpath -m "$RUNNER_TEMP")" python tmp-mut/mutate.py "$(cygpath -m "$PWD")" tmp-mut/w.json
+      - run: go test ./...
+      # 打包和完整流程比較久，只有手動觸發和發布新版時才跑
+      - if: needs.version.outputs.pack == 'true'
+        run: build/package-windows.sh
+      - name: 對打包好的執行檔做一輪操作
+        if: needs.version.outputs.pack == 'true'
+        run: python build/smoke-windows.py "dist/windows/百子櫃.exe"
+      - name: 用 Edge 走一遍完整流程
+        if: needs.version.outputs.pack == 'true'
+        run: |
+          H="$(cygpath -m "$USERPROFILE")/baizigui-e2e"; mkdir -p shots "$RUNNER_TEMP/pw"
+          python build/e2e/seed.py "$H"
+          python build/e2e/fakeai.py &
+          (cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm i --silent playwright)
+          URL=$(USERPROFILE="$(cygpath -w "$H")" BAIZIGUI_DATA="$(cygpath -w "$H/data")" "dist/windows/百子櫃.exe" -no-open -idle 5m)
+          NODE_PATH="$(cygpath -w "$RUNNER_TEMP/pw/node_modules")" node build/e2e/e2e.cjs "$URL" "$H" chromium shots
+          python build/e2e/seed.py "$H-2"
+          URL=$(USERPROFILE="$(cygpath -w "$H-2")" BAIZIGUI_DATA="$(cygpath -w "$H-2/data")" "dist/windows/百子櫃.exe" -no-open -idle 1m)
+          NODE_PATH="$(cygpath -w "$RUNNER_TEMP/pw/node_modules")" node build/e2e/habits.cjs "$URL" "$H-2" chromium shots
+      - uses: actions/upload-artifact@v4
+        if: always() && needs.version.outputs.pack == 'true'
+        with:
+          name: shots-windows
+          path: shots
+      - uses: actions/upload-artifact@v4
+        if: needs.version.outputs.pack == 'true'
+        with:
+          name: baizigui-windows
+          path: dist/baizigui-windows.zip
+      - name: 和舊版比速度
+        if: inputs.bench != ''
+        env: { OLD: "${{ inputs.bench }}" }
+        run: |
+          T="$(cygpath -m "$RUNNER_TEMP")"; B="$(cygpath -m "$USERPROFILE")/bench"; APPS=()
+          for V in $OLD; do
+            git fetch -q --depth 1 origin tag "$V" && git worktree add -q "$T/$V" "$V"
+            (cd "$T/$V" && go build -trimpath -ldflags "-s -w" -o "$T/app-$V.exe" .); APPS+=("$V=$T/app-$V.exe")
+          done
+          go build -trimpath -ldflags "-s -w" -o "$T/app-new.exe" .; APPS+=("新版=$T/app-new.exe")
+          python build/bench.py "$B" "${APPS[@]}" "C:/Program Files" "$RUNNER_TOOL_CACHE"
+          BAIZI_BENCH="$B/home/Documents" go test -run xxx -bench . ./internal/scan
+          URLS=(); for A in "${APPS[@]}"; do
+            URLS+=("${A%%=*}=$(USERPROFILE="$(cygpath -w "$B/home")" BAIZIGUI_DATA="$(cygpath -w "$B/web-${A%%=*}")" "${A#*=}" -no-open -idle 3m)")
+          done
+          NODE_PATH="$(cygpath -w "$RUNNER_TEMP/pw/node_modules")" node build/e2e/speed.cjs chromium "${URLS[@]}"
+  # macOS 的執行時間比較貴，只有手動觸發和發布新版時才跑
+  mac:
+    needs: version
+    if: needs.version.outputs.pack == 'true' && inputs.platform != 'windows'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: go test ./...
+      - name: 掃描結果和逐一查詢的一樣
+        run: BAIZI_CHECK=/usr:/System/Library/CoreServices:/opt/homebrew go test -count=1 -v -run "逐一查詢|壓起來" ./internal/scan
+      - run: build/package.sh
+      - run: build/smoke.sh
+      - name: 用 Finder 的方式打開 App
+        run: |
+          open "dist/百子櫃.app"
+          F="$HOME/Library/Application Support/Baizigui/run.json"
+          for i in $(seq 1 40); do [ -f "$F" ] && break; sleep 0.5; done
+          test -f "$F"
+          PORT=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['port'])" "$F")
+          TOKEN=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['token'])" "$F")
+          curl -sSf -H "X-Baizi-Token: $TOKEN" "http://127.0.0.1:$PORT/api/state" | python3 -m json.tool --no-ensure-ascii | head -30
+      - name: 用 Safari 的引擎走一遍完整流程
+        run: |
+          H="$HOME/baizigui-e2e"; mkdir -p shots
+          python3 build/e2e/seed.py "$H"
+          python3 build/e2e/fakeai.py &
+          (mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i --silent playwright && npx playwright install webkit >/dev/null)
+          URL=$(HOME="$H" BAIZIGUI_DATA="$H/data" "dist/百子櫃.app/Contents/MacOS/baizigui" -no-open -idle 5m)
+          NODE_PATH=/tmp/pw/node_modules node build/e2e/e2e.cjs "$URL" "$H" webkit shots
+          python3 build/e2e/seed.py "$H-2"
+          URL=$(HOME="$H-2" BAIZIGUI_DATA="$H-2/data" "dist/百子櫃.app/Contents/MacOS/baizigui" -no-open -idle 1m)
+          NODE_PATH=/tmp/pw/node_modules node build/e2e/habits.cjs "$URL" "$H-2" webkit shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: baizigui-mac
+          path: dist/baizigui-mac.zip
+      - name: 和舊版比速度
+        if: inputs.bench != ''
+        env: { OLD: "${{ inputs.bench }}" }
+        run: |
+          T="$RUNNER_TEMP"; B="$HOME/bench"; APPS=()
+          for V in $OLD; do
+            git fetch -q --depth 1 origin tag "$V" && git worktree add -q "$T/$V" "$V"
+            (cd "$T/$V" && go build -trimpath -ldflags "-s -w" -o "$T/app-$V" .); APPS+=("$V=$T/app-$V")
+          done
+          go build -trimpath -ldflags "-s -w" -o "$T/app-new" .; APPS+=("新版=$T/app-new")
+          python3 build/bench.py "$B" "${APPS[@]}" /opt/homebrew /usr "$RUNNER_TOOL_CACHE"
+          BAIZI_BENCH="$B/home/Documents" go test -run xxx -bench . ./internal/scan
+          URLS=(); for A in "${APPS[@]}"; do
+            URLS+=("${A%%=*}=$(HOME="$B/home" BAIZIGUI_DATA="$B/web-${A%%=*}" "${A#*=}" -no-open -idle 3m)")
+          done
+          NODE_PATH=/tmp/pw/node_modules node build/e2e/speed.cjs webkit "${URLS[@]}"
+          rm -rf "$B"
+  release:
+    needs: [version, linux, windows, mac]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: baizigui-*
+          path: files
+          merge-multiple: true
+      - run: |
+          (cd files && sha256sum baizigui-mac.zip baizigui-windows.zip | tee SHA256SUMS.txt)
+          gh release create "$TAG" files/* --target "$GITHUB_SHA" --title "百子櫃 ${TAG#v}" --notes-file build/release-notes.md --generate-notes

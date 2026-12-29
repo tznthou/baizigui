@@ -205,3 +205,42 @@ func Test快速列出和標準函式庫一致(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+func Test系統檔也算隱藏(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "a")
+	make1(t, p, 1)
+	if !Hidden(setAttr(t, p, windows.FILE_ATTRIBUTE_SYSTEM)) {
+		t.Error("只標成系統檔的沒認出來")
+	}
+}
+
+// 跨磁碟時要老實說搬不了，不能變成複製一份再刪掉原本的。
+func Test不跨磁碟搬(t *testing.T) {
+	d := t.TempDir()
+	a := filepath.Join(d, "a")
+	make1(t, a, 10)
+	for c := 'C'; c <= 'Z'; c++ {
+		root := string(c) + `:\`
+		if strings.EqualFold(filepath.VolumeName(d)+`\`, root) {
+			continue
+		}
+		other, err := os.MkdirTemp(root, "baizigui-test-")
+		if err != nil {
+			continue
+		}
+		t.Cleanup(func() { os.RemoveAll(other) })
+		b := filepath.Join(other, "b")
+		err = RenameNoReplace(a, b)
+		if err == nil || !strings.Contains(Explain(err), "另一顆磁碟") {
+			t.Errorf("%v：%q", err, Explain(err))
+		}
+		if _, err := os.Lstat(a); err != nil {
+			t.Error("原本的檔案不見了")
+		}
+		if _, err := os.Lstat(b); err == nil {
+			t.Error("複製過去了")
+		}
+		return
+	}
+	t.Skip("只有一顆磁碟")
+}

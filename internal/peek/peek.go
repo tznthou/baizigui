@@ -60,6 +60,20 @@ func Vague(name string) bool {
 	return vague.MatchString(strings.TrimSuffix(name, filepath.Ext(name)))
 }
 
+// open 打開檔案，並確認打開的就是提案時的那一個：檢查完到打開之間可能被換掉。
+func open(path string, it *plan.Item) (*os.File, os.FileInfo, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil || !it.Same(path, fi) {
+		f.Close()
+		return nil, nil, ErrNothing
+	}
+	return f, fi, nil
+}
+
 // Read 讀出檔案的一小部分。vision 是 false 時只看文字。
 func Read(ctx context.Context, path string, it *plan.Item, vision bool, shot Shot) (Sample, error) {
 	if Private(it.Name) {
@@ -94,14 +108,11 @@ func Read(ctx context.Context, path string, it *plan.Item, vision bool, shot Sho
 	if k == kind.Media || k == kind.Archive {
 		return Sample{}, ErrNothing
 	}
-	f, err := os.Open(path)
+	f, fi, err := open(path, it)
 	if err != nil {
 		return Sample{}, err
 	}
 	defer f.Close()
-	if fi, err = f.Stat(); err != nil || !it.Same(path, fi) { // 檢查完到打開之間可能被換掉
-		return Sample{}, ErrNothing
-	}
 	head := make([]byte, 4096)
 	n, _ := f.ReadAt(head, 0)
 	if privateBody.Match(head[:n]) {

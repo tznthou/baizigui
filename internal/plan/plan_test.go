@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"baizigui/internal/kind"
+	"baizigui/internal/fsx"
 )
 
 func put(t *testing.T, path, data string) {
@@ -272,5 +273,23 @@ func Test不處理無法記錄的檔名(t *testing.T) {
 	p, err := Clean(context.Background(), d, "/none", time.Now(), nil)
 	if err != nil || len(p.Items) != 0 {
 		t.Errorf("%+v %v", p.Items, err)
+	}
+}
+
+// 有些網路磁碟問不到檔案編號，不能因此把所有檔案都當成同一個。
+func Test問不到檔案編號仍找得到重複(t *testing.T) {
+	statOf = func(path string, fi os.FileInfo) fsx.Stat { return fsx.Stat{Dev: 1, Nlink: 1, Alloc: fi.Size()} }
+	t.Cleanup(func() { statOf = fsx.StatOf })
+	in := []found{{rel: "a"}, {rel: "b"}, {rel: "c"}}
+	d := t.TempDir()
+	for i := range in {
+		p := filepath.Join(d, in[i].rel)
+		if err := os.WriteFile(p, []byte("一樣"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		in[i].fi, _ = os.Lstat(p)
+	}
+	if out := uniqueInodes(d, in); len(out) != 3 {
+		t.Errorf("只剩 %d 個", len(out))
 	}
 }

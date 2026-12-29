@@ -59,8 +59,22 @@ type walker struct {
 
 	run chan struct{} // 同時讀幾個資料夾；拿到一格才能動
 
-	mu   sync.Mutex
-	seen map[uint64]struct{} // 算過的硬連結。只掃同一顆磁碟，所以編號就夠了
+	mu    sync.Mutex
+	links map[uint64]link // 硬連結，掃完才決定算在誰頭上。只掃同一顆磁碟，所以編號就夠了
+}
+
+// spot 是一個資料夾在樹上的位置，掃完要把硬連結的大小往上加時才用得到。
+type spot struct {
+	d    *Dir
+	up   *spot
+	path string
+}
+
+// link 是好幾個檔案共用的同一份空間，和目前算在哪一個頭上。
+type link struct {
+	size int64
+	at   *spot
+	name string
 }
 
 // workers 是同時讀幾個資料夾。等磁碟的時間多過計算，所以比核心數多一些；再多就只是互相等。
@@ -78,9 +92,9 @@ func Run(ctx context.Context, root string, prog *Progress) (*Dir, error) {
 	if prog == nil {
 		prog = &Progress{}
 	}
-	w := &walker{ctx: ctx, dev: fsx.Usage(root, fi).Dev, seen: map[uint64]struct{}{}, prog: prog, run: make(chan struct{}, workers())}
+	w := &walker{ctx: ctx, dev: fsx.Usage(root, fi).Dev, links: map[uint64]link{}, prog: prog, run: make(chan struct{}, workers())}
 	w.run <- struct{}{}
-	d := w.walk(root, filepath.Base(root), 0)
+	d := w.walk(root, filepath.Base(root), 0, nil)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -90,12 +104,51 @@ func Run(ctx context.Context, root string, prog *Progress) (*Dir, error) {
 	if d.Denied {
 		return nil, os.ErrPermission
 	}
+	w.settle(d)
 	return d, nil
 }
 
+// settle 把每一份共用的空間算給路徑排最前面的那個檔案。資料夾是同時讀的，
+// 先讀到誰就算誰的話，檔案沒變，每次掃出來的大小也會不一樣。
+func (w *walker) settle(root *Dir) {
+	for _, l := range w.links {
+		if l.size == 0 {
+			continue
+		}
+		k := kind.Of(l.name)
+		if !l.at.d.Pruned && !l.at.d.Opaque {
+			l.at.d.lift(l.name, l.size, k)
+		}
+		for s := l.at; s != nil; s = s.up {
+			s.d.Size += l.size
+			s.d.Kinds[k] += l.size
+		}
+	}
+	root.sort()
+}
+
+// lift 把掃的時候先當成 0 的檔案改成真正的大小，排到該在的位置。
+func (d *Dir) lift(name string, size int64, k kind.Kind) {
+	if i := slices.IndexFunc(d.Top, func(f File) bool { return f.Name == name }); i >= 0 {
+		d.Top = slices.Delete(d.Top, i, i+1)
+	} else {
+		d.RestN-- // 原本算在沒列出來的那些裡
+	}
+	d.list(File{name, size, k})
+}
+
+func (d *Dir) sort() {
+	// 同樣大的照名稱排，重掃時畫面才不會自己跳動
+	slices.SortFunc(d.Dirs, func(a, b *Dir) int { return cmp.Or(cmp.Compare(b.Size, a.Size), strings.Compare(a.Name, b.Name)) })
+	for _, c := range d.Dirs {
+		c.sort()
+	}
+}
+
 // walk 讀一個資料夾和底下的全部。呼叫的人要先占住 run 的一格。在別的磁碟上時回傳 nil。
-func (w *walker) walk(path, name string, depth int) *Dir {
+func (w *walker) walk(path, name string, depth int, up *spot) *Dir {
 	d := &Dir{Name: name}
+	here := &spot{d, up, path}
 	var subs []string
 	other := false
 	err := fsx.List(path, func(dev uint64) bool {
@@ -105,7 +158,7 @@ func (w *walker) walk(path, name string, depth int) *Dir {
 		if e.Dir {
 			subs = append(subs, strings.Clone(e.Name))
 		} else {
-			w.addFile(d, e)
+			w.addFile(here, e)
 		}
 		return w.ctx.Err() == nil
 	})
@@ -131,18 +184,18 @@ func (w *walker) walk(path, name string, depth int) *Dir {
 			continue
 		}
 		if i == len(subs)-1 { // 最後一個自己做，不用等別人
-			kids[i] = w.walk(p, s, depth+1)
+			kids[i] = w.walk(p, s, depth+1, here)
 			break
 		}
 		select {
 		case w.run <- struct{}{}:
 			spawned = true
 			wg.Go(func() {
-				kids[i] = w.walk(p, s, depth+1)
+				kids[i] = w.walk(p, s, depth+1, here)
 				<-w.run
 			})
 		default:
-			kids[i] = w.walk(p, s, depth+1)
+			kids[i] = w.walk(p, s, depth+1, here)
 		}
 	}
 	if spawned {
@@ -171,31 +224,36 @@ func (w *walker) walk(path, name string, depth int) *Dir {
 		d.Pruned = true
 		return d
 	}
-	// 同樣大的照名稱排，重掃時畫面才不會自己跳動
-	slices.SortFunc(d.Dirs, func(a, b *Dir) int { return cmp.Or(cmp.Compare(b.Size, a.Size), strings.Compare(a.Name, b.Name)) })
 	d.Dirs, d.Top = slices.Clip(d.Dirs), slices.Clip(d.Top)
 	return d
 }
 
-func (w *walker) addFile(d *Dir, e *fsx.Entry) {
-	size := e.Alloc
+func (w *walker) addFile(at *spot, e *fsx.Entry) {
+	d, size, k := at.d, e.Alloc, kind.Of(e.Name)
 	if e.Nlink > 1 {
 		w.mu.Lock()
-		if _, dup := w.seen[e.Ino]; dup {
-			size = 0 // 硬連結共用同一份空間，只算一次
+		l, dup := w.links[e.Ino]
+		if !dup {
+			w.prog.Bytes.Add(size)
 		}
-		w.seen[e.Ino] = struct{}{}
+		if !dup || cmp.Or(strings.Compare(at.path, l.at.path), strings.Compare(e.Name, l.name)) < 0 {
+			w.links[e.Ino] = link{size, at, strings.Clone(e.Name)}
+		}
 		w.mu.Unlock()
+		size = 0 // 硬連結共用同一份空間，只算一次；算誰的等全部掃完再說
 	}
-	k := kind.Of(e.Name)
 	d.Size += size
 	d.Files++
 	d.Kinds[k] += size
+	d.list(File{e.Name, size, k})
+}
 
+// list 把檔案排進最大的那幾個；排不進去的只記數量和大小。
+func (d *Dir) list(f File) {
 	n := len(d.Top)
-	after := func(f File) bool { return f.Size < size || f.Size == size && f.Name > e.Name }
+	after := func(x File) bool { return x.Size < f.Size || x.Size == f.Size && x.Name > f.Name }
 	if n == topFiles && !after(d.Top[n-1]) {
-		d.Rest += size
+		d.Rest += f.Size
 		d.RestN++
 		return
 	}
@@ -206,7 +264,8 @@ func (w *walker) addFile(d *Dir, e *fsx.Entry) {
 		d.Top = d.Top[:n]
 	}
 	i := sort.Search(n, func(i int) bool { return after(d.Top[i]) })
-	d.Top = slices.Insert(d.Top, i, File{strings.Clone(e.Name), size, k})
+	f.Name = strings.Clone(f.Name)
+	d.Top = slices.Insert(d.Top, i, f)
 }
 
 // Main 回傳占最多空間的種類。
