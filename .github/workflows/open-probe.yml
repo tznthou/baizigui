@@ -9,7 +9,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-26-intel]
-        s: [replace, block_done_xattr, block_trash, gone, dock]
+        s: [trash43, done43, trash42, dock]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     env: { GH_TOKEN: "${{ github.token }}" }
