@@ -37,7 +37,7 @@ func TestReason專案(t *testing.T) {
 
 func Test認出程式資料夾(t *testing.T) {
 	d := t.TempDir()
-	for _, n := range []string{"dll/a.DLL", "unins/unins000.exe", "deep/run.exe", "deep/bin/x.dll", "安裝檔/setup.exe", "安裝檔/舊的/b.exe", "文字/dll.txt", "資料夾名/x.dll/a.txt"} {
+	for _, n := range []string{"dll/a.DLL", "unins/unins000.exe", "deep/run.exe", "deep/bin/x.dll", "外層/bin/x.dll", "安裝檔/setup.exe", "安裝檔/舊的/b.exe", "文字/dll.txt", "資料夾名/x.dll/a.txt"} {
 		p := filepath.Join(d, n)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -46,7 +46,7 @@ func Test認出程式資料夾(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for n, want := range map[string]bool{"dll": true, "unins": true, "deep": true, "安裝檔": false, "文字": false, "資料夾名": false, "沒有": false} {
+	for n, want := range map[string]bool{"dll": true, "unins": true, "deep": true, "外層": false, "安裝檔": false, "文字": false, "資料夾名": false, "沒有": false} {
 		if hasProgram(filepath.Join(d, n)) != want {
 			t.Errorf("%s 應該是 %v", n, want)
 		}

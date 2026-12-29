@@ -202,6 +202,23 @@ func TestClean找重複(t *testing.T) {
 	}
 }
 
+// 從家目錄開始找時，App 自己的資料不能被當成重複檔搬走。
+func TestClean不碰App的資料(t *testing.T) {
+	home := t.TempDir()
+	lib := "Library"
+	if runtime.GOOS == "windows" {
+		lib = "AppData"
+	}
+	data := strings.Repeat("x", minDup)
+	for _, n := range []string{lib + "/App/a.db", lib + "/App/b.db", "照片/a.jpg", "照片/b.jpg"} {
+		put(t, filepath.Join(home, n), data)
+	}
+	p, err := Clean(context.Background(), home, home, time.Now(), nil)
+	if err != nil || len(p.Items) != 1 || !strings.HasPrefix(p.Items[0].Rel, "照片") || !strings.HasPrefix(p.Items[0].KeepRel, "照片") {
+		t.Errorf("%+v %v", p, err)
+	}
+}
+
 func TestClean保留最像正本的(t *testing.T) {
 	d := t.TempDir()
 	data := strings.Repeat("x", 20<<10)
