@@ -80,7 +80,7 @@ The executable is not code-signed, so you may see "Windows protected your PC". C
 
 The app opens in your default browser. The interface is in Traditional Chinese, so here are the buttons to look for.
 
-1. Pick 下載項目 (Downloads) to see what takes up space.
+1. Click 下載項目 (Downloads) on the left, or press 選擇資料夾 (choose a folder) for any other, to see what takes up space. No typing paths.
 2. Press 看看怎麼分 (suggest a sorting) and drag anything misplaced to another drawer.
 3. Press 收進 N 個抽屜 (file into N drawers) at the bottom. Changed your mind? Press 全部復原 (undo all).
 
@@ -223,6 +223,7 @@ This is a 0.x version. Here is what has actually been run, and what hasn't.
 |------|--------|
 | Mac: packaging, moving, undo, full walkthrough in Safari's engine | Passed on GitHub's macOS machines |
 | Windows: packaging, moving, undo, full walkthrough in Edge | Passed on GitHub's Windows Server machines |
+| The system window behind 選擇資料夾: opens in front, choose, cancel | Passed with the real window on GitHub's macOS and Windows Server machines |
 | Intel Macs, everyday Windows 10 and 11 PCs | Not tried yet |
 | Real OneDrive cloud files, Controlled folder access, the SmartScreen prompt | Not tried yet |
 | Real local model (Ollama 0.40 with Qwen3-VL 2B) | Full flow ran on Linux: reading images and text, suggesting names, sorting. Reading was accurate, sorting was poor |
@@ -262,6 +263,8 @@ build/package.sh           # package on a Mac, output in dist/
 build/package-windows.sh   # package for Windows, runs on any system
 build/smoke.sh             # exercise the packaged Mac app
 python build/smoke-windows.py dist/windows/百子櫃.exe   # the same, on Windows
+python3 build/pick-mac.py <binary> <screenshot folder>      # opens the real folder window and types into it
+python build/pick-windows.py <binary> <screenshot folder>   # the same, on Windows
 ```
 
 To release, change the version in `main.go` and merge into `main`. GitHub Actions tests and packages on Mac and Windows, then tags and publishes only if everything passes.
@@ -282,6 +285,7 @@ baizigui/
 │   ├── mover/            # moves, log, undo
 │   ├── fsx/              # Mac and Windows file differences
 │   ├── kind/             # file types
+│   ├── picker/           # opens the system folder window
 │   └── server/           # local server, interface in web/
 ├── build/                # packaging, smoke checks, browser tests
 ├── design-system/        # design notes
@@ -306,7 +310,7 @@ baizigui/
 
 Released under the [MIT](LICENSE) license.
 
-The Go packages it uses carry their own licenses, collected in `LICENSES.txt`: inside the zip on Windows, and under "Show Package Contents" → `Contents/Resources` in the Mac app. 0.4.2 and earlier do not include it in the download; get it separately from each release page.
+The Go packages it uses carry their own licenses, collected in `LICENSES.txt`: inside the zip on Windows, and under "Show Package Contents" → `Contents/Resources` in the Mac app. 0.4.2 and earlier do not include it in the download; it is [here](docs/LICENSES-0.3.2-0.4.2.txt).
 
 ## Author
 

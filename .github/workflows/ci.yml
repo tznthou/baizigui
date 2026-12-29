@@ -63,6 +63,9 @@ jobs:
       - name: 對打包好的執行檔做一輪操作
         if: needs.version.outputs.pack == 'true'
         run: python build/smoke-windows.py "dist/windows/百子櫃.exe"
+      - name: 用真的視窗選資料夾
+        if: needs.version.outputs.pack == 'true'
+        run: mkdir -p shots && python build/pick-windows.py "dist/windows/百子櫃.exe" shots
       - name: 用 Edge 走一遍完整流程
         if: needs.version.outputs.pack == 'true'
         run: |
@@ -128,6 +131,8 @@ jobs:
           PORT=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['port'])" "$F")
           TOKEN=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['token'])" "$F")
           curl -sSf -H "X-Baizi-Token: $TOKEN" "http://127.0.0.1:$PORT/api/state" | python3 -m json.tool --no-ensure-ascii | head -30
+      - name: 用真的視窗選資料夾
+        run: mkdir -p shots && python3 build/pick-mac.py "dist/百子櫃.app/Contents/MacOS/baizigui" shots
       - name: 用 Safari 的引擎走一遍完整流程
         run: |
           H="$HOME/baizigui-e2e"; mkdir -p shots

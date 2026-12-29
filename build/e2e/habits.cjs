@@ -7,14 +7,39 @@ for(let i=0;i<300;i++)fs.writeFileSync(`${D}/IMG_${4210+i}.txt`,'第 '+i+' 份\n
 for(let i=0;i<40;i++)fs.writeFileSync(`${D}/發票 ${i} ${'很長的檔名'.repeat(i%8)}.pdf`,'x'+i);
 for(let i=0;i<30;i++)fs.mkdirSync(`${D}/既有資料夾 ${i}`,{recursive:true});
 (async()=>{const b=await pw[eng].launch(win?{channel:'msedge'}:{});const c=await b.newContext({viewport:{width:1360,height:820}});const p=await c.newPage();p.setDefaultTimeout(8000);
-const errs=[];p.on('pageerror',e=>errs.push(e.message));
-const step=async(name,f)=>{try{await f()}catch(e){ok(false,name+'：'+e.message.split('\n')[0]);await p.screenshot({path:`${out}/h-fail.png`}).catch(()=>{});if(await p.isVisible('#d-settings'))await p.keyboard.press('Escape')}};
+const errs=[];p.on('pageerror',e=>errs.push(e.message+(e.stack||'').split('\n')[1]));
+// 只重跑某一段：ONLY=名稱的一部分
+const step=async(name,f)=>{if(process.env.ONLY&&!name.includes(process.env.ONLY))return;try{await f()}catch(e){ok(false,name+'：'+e.message.split('\n')[0]);await p.screenshot({path:`${out}/h-fail.png`}).catch(()=>{});if(await p.isVisible('#d-settings'))await p.keyboard.press('Escape')}};
 const shot=n=>p.screenshot({path:`${out}/h-${n}.png`});
 const visible=s=>p.evaluate(s=>{const e=document.querySelector(s);if(!e)return false;const r=e.getBoundingClientRect(),t=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!t&&(e===t||e.contains(t))},s);
 const open=async()=>{await p.fill('#path','~/Many');await p.press('#path','Enter');await p.waitForSelector('#do-plan:not([disabled])')};
 const settings=async()=>{await p.click('#open-settings');await p.waitForSelector('#d-settings[open]')};
 const save=async()=>{await p.click('#set button[type=submit]');await p.waitForSelector('#d-settings:not([open])',{state:'attached'})};
 await p.goto(process.argv[2]);await p.waitForSelector('#places button');
+
+await step('不打路徑選資料夾',async()=>{
+  // 真的視窗由 build/pick-mac.py 和 pick-windows.py 測，這裡用假的回覆測畫面
+  let answer,sent;await p.route('**/api/pick',async r=>{sent=r.request().postDataJSON();const a=await answer;await r.fulfill({json:a}).catch(()=>{})});
+  let give;const later=()=>{answer=new Promise(f=>give=f)};
+  await shot('home');later();await p.focus('#pick-home');await p.keyboard.press('Enter');await p.waitForSelector('#v-busy:not([hidden])');await shot('picking');ok((await p.textContent('#busy-text')).includes('跳出來的視窗')&&await p.isDisabled('#pick')&&await p.isDisabled('#places button'),'等的時候說明要去哪裡選，也不能再按一次');
+  give({path:''});await p.waitForSelector('#v-home:not([hidden])');ok(await p.evaluate(()=>document.activeElement.id==='pick-home')&&await p.isHidden('#toast'),'取消後回到原本的畫面，焦點還在按鈕上');
+  later();await p.click('#pick');await p.waitForSelector('#v-busy:not([hidden])');await p.click('#cancel');await p.waitForSelector('#v-home:not([hidden])');ok(await p.isEnabled('#pick')&&await p.isHidden('#toast'),'找不到視窗時，畫面上也能取消');give({path:''});
+  answer={error:'打不開選擇資料夾的視窗。可以從左邊挑，或在上面貼上路徑。'};await p.click('#pick');await p.waitForSelector('#toast:not([hidden])');ok((await p.textContent('#toast-text')).includes('打不開')&&await p.isVisible('#v-home'),'打不開時有說明');
+  answer={path:await p.evaluate(()=>st.info.places[0].path)};await p.click('#pick-home');await p.waitForSelector('#v-map:not([hidden])');ok(await p.evaluate(()=>st.map.path===st.info.places[0].path)&&await p.isHidden('#toast'),'選好就直接打開');
+  answer={path:H+'/已經不見'};await p.click('#pick');await p.waitForSelector('#toast:not([hidden])');ok(await p.isVisible('#v-map')&&await p.evaluate(()=>st.map.path===st.info.places[0].path),'選到的資料夾打不開，留在原本的資料夾');ok(sent.path===await p.evaluate(()=>st.map.path),'從正在看的資料夾開始選');
+  // 分到一半去選資料夾又取消，改好的提案要還在
+  await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');await p.click('.drawer.add');await p.fill('.trayhead input.name','我加的');await p.press('.trayhead input.name','Enter');answer={path:''};await p.click('#pick');await p.waitForSelector('#v-plan:not([hidden])');ok(await p.locator('.drawer[data-drawer="我加的"]').count()===1,'取消選擇後，改到一半的提案還在');
+  await p.unroute('**/api/pick')});
+
+await step('讀到一半改選別的',async()=>{const go=n=>p.click(`#places button[data-path$="${n}"]`),path=()=>p.evaluate(()=>st.map.path);
+  const hold=ms=>p.route('**/api/scan',async r=>{const q=r.request().postDataJSON().path;await new Promise(f=>setTimeout(f,q.endsWith('Pictures')||q.endsWith('Many')?ms:0));await r.continue().catch(()=>{})});
+  await hold(3000);await go('Pictures');await p.waitForSelector('#v-busy:not([hidden])');ok((await p.textContent('#busy-text')).includes('Pictures')&&await p.isEnabled('#pick'),'讀取時寫出正在看哪一個，也能改選');let t=Date.now();await go('Documents');await p.waitForFunction(()=>st.view==='map'&&st.map.path.endsWith('Documents'));ok(Date.now()-t<1500,`點別的馬上換過去 ${Date.now()-t}ms`);
+  await p.waitForTimeout(3200);ok((await path()).endsWith('Documents')&&await p.isVisible('#v-map'),'慢的那個後來讀完，也不會把畫面搶回去');
+  // 0.15 秒內就改點，等待畫面還沒出現
+  await p.evaluate(()=>{const b=n=>[...document.querySelectorAll('#places button')].find(x=>x.dataset.path.endsWith(n));b('Pictures').click();setTimeout(()=>b('Desktop').click(),40)});await p.waitForFunction(()=>st.view==='map'&&st.map.path.endsWith('Desktop'),null,{timeout:2000});ok(true,'剛點下去就改點別的，也有反應');
+  await p.evaluate(()=>{for(const n of ['Pictures','Downloads','Pictures','Documents'])[...document.querySelectorAll('#places button')].find(x=>x.dataset.path.endsWith(n)).click()});await p.waitForFunction(()=>st.view==='map'&&st.map.path.endsWith('Documents'));await p.waitForTimeout(400);ok((await path()).endsWith('Documents')&&await p.isHidden('#v-busy')&&await p.isEnabled('#open-history'),'連點好幾個，打開的是最後一個');
+  await p.fill('#path','~/Many');await p.press('#path','Enter');await p.waitForSelector('#v-busy:not([hidden])');await go('Pictures');await p.waitForFunction(()=>document.querySelector('#busy-text').textContent.includes('Pictures'));await p.click('#cancel');await p.waitForSelector('#v-map:not([hidden])');ok((await path()).endsWith('Documents'),'換了兩次再取消，回到一開始的資料夾');
+  await p.unroute('**/api/scan')});
 
 await step('設定到一半',async()=>{await settings();
   await p.selectOption('#s-provider','openai');await p.fill('#s-key','sk-typed');await p.selectOption('#s-provider','gemini');ok(await p.inputValue('#s-key')==='','換服務不會把金鑰帶到別家');await p.selectOption('#s-provider','openai');ok(await p.inputValue('#s-key')==='sk-typed','切去看別的服務再回來，打好的金鑰還在');
@@ -48,7 +73,7 @@ await step('切來切去',async()=>{const go=n=>p.click(`#places button[data-pat
   await go('Desktop');await p.waitForFunction(()=>st.map.path.endsWith('Desktop'));await p.waitForTimeout(2200);await go('Downloads');await p.waitForFunction(()=>st.map.path.endsWith('Downloads')&&st.stale);if(await p.isChecked('#use-ai'))await p.uncheck('#use-ai');await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');ok(await p.isHidden('#toast'),'更新到一半就能去分抽屜');await p.click('#plan-back');await p.waitForFunction(()=>!st.stale);await p.unroute('**/api/scan');await open()});
 
 await step('忙的時候',async()=>{if(!await p.isChecked('#use-ai'))await p.check('#use-ai');await p.uncheck('#use-peek');const w=p.click('#do-plan');await p.waitForSelector('#v-busy:not([hidden])');ok(await p.isDisabled('#open-history')&&await p.isDisabled('#places button')&&await p.isDisabled('#go button'),'忙的時候不能按的按鈕會變灰');await w;await p.click('#skip');await p.waitForSelector('#v-plan:not([hidden])');ok(await p.isEnabled('#open-history'),'忙完就恢復')});
-await p.click('#plan-back').catch(()=>{});await p.uncheck('#use-ai').catch(()=>{});await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');
+if(!process.env.ONLY){await p.click('#plan-back').catch(()=>{});await p.uncheck('#use-ai').catch(()=>{});await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');}
 
 await step('很長的清單',async()=>{
   const big=await p.evaluate(()=>st.plan.items.reduce((m,i)=>(m[i.drawer]=(m[i.drawer]||0)+1,m),{}));const name=Object.entries(big).sort((a,b)=>b[1]-a[1])[0][0];await p.click(`.drawer[data-drawer="${name}"]`);

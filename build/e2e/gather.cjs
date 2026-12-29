@@ -28,6 +28,7 @@ await step('挑範圍',async()=>{await open();ok(await p.isChecked('#how-here')&
   await p.click('#do-plan');ok((await p.textContent('#toast-text')).includes('先寫想把什麼')&&await p.evaluate(()=>document.activeElement.id==='want')&&sent.length===0,'沒寫想收什麼會提醒，不會白問 AI');await p.click('#toast-x')});
 
 await step('挑到一半去別的地方',async()=>{await p.fill('#want','發票放一起，報價單也放一起');await p.click('#open-settings');await p.keyboard.press('Escape');ok(await box('甲公司').first().isVisible()&&await p.inputValue('#want')!=='','開設定再回來，勾好的和寫好的都還在');
+  await p.route('**/api/pick',r=>r.fulfill({json:{path:''}}));await p.click('#pick');await p.waitForSelector('#v-map:not([hidden])');ok(await p.isVisible('#scope')&&await box('乙公司').isChecked()&&await p.inputValue('#want')!=='','按選擇資料夾又取消，勾好的和寫好的都還在');await p.unroute('**/api/pick');
   await p.check('#how-here');ok(await p.isVisible('#tiles')&&await p.isHidden('#scope')&&await p.isHidden('#want-row'),'切回只分這一層，畫面恢復');
   await deep();await p.click('#scope-all');ok(await p.locator('#tree input:not(:checked)').count()===0&&(await p.textContent('#scope-all'))==='全部不選','全選');
   await open('~/Downloads');ok(await p.isChecked('#how-here')&&await p.isVisible('#tiles'),'換資料夾就回到只分這一層');await open();

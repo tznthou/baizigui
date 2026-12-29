@@ -32,6 +32,7 @@ import (
 	"baizigui/internal/guard"
 	"baizigui/internal/kind"
 	"baizigui/internal/mover"
+	"baizigui/internal/picker"
 	"baizigui/internal/plan"
 	"baizigui/internal/scan"
 )
@@ -63,6 +64,10 @@ type Server struct {
 	plans map[string]*plan.Plan
 	codes map[string]time.Time
 	seen  map[seenKey]ai.Seen // 看過的內容，只放記憶體，不寫進磁碟；拿著 heavy 才能用
+
+	picking sync.Mutex // 選擇視窗一次只開一個
+	ask     func(ctx context.Context, start string) (string, error)
+	beat    time.Duration
 
 	heavy   sync.Mutex // 掃描、提案、搬動一次只做一件
 	thumbs  chan struct{}
@@ -101,6 +106,8 @@ func New(opt Options) (*Server, error) {
 		codes:  map[string]time.Time{},
 		seen:   map[seenKey]ai.Seen{},
 		thumbs: make(chan struct{}, 2),
+		ask:    picker.Pick,
+		beat:   pickBeat,
 	}
 	s.last.Store(time.Now().UnixNano())
 	s.routes()
@@ -131,6 +138,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /api/scan", s.scan)
 	mux.HandleFunc("GET /api/map", s.viewMap)
 	mux.HandleFunc("POST /api/folders", s.folders)
+	mux.HandleFunc("POST /api/pick", s.pick)
 	mux.HandleFunc("POST /api/plan", s.makePlan)
 	mux.HandleFunc("POST /api/clean", s.makeClean)
 	mux.HandleFunc("POST /api/apply", s.apply)
@@ -403,7 +411,10 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 
 // resolve 把使用者給的路徑變成真正的絕對路徑。
 func (s *Server) resolve(raw string) (string, error) {
-	raw = tidyPath(strings.TrimSpace(raw))
+	// 打字和貼上時常多帶空白，但資料夾名稱自己也可能用空白結尾，真的有這個資料夾就照原樣。
+	if _, err := os.Lstat(raw); err != nil || !filepath.IsAbs(raw) {
+		raw = tidyPath(strings.TrimSpace(raw))
+	}
 	if raw == "~" || strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, "~"+string(filepath.Separator)) {
 		raw = filepath.Join(s.opt.Home, strings.TrimPrefix(raw, "~"))
 	}
