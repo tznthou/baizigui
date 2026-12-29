@@ -51,9 +51,6 @@ jobs:
           (cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm i --silent playwright)
           URL=$(USERPROFILE="$(cygpath -w "$H")" BAIZIGUI_DATA="$(cygpath -w "$H/data")" "dist/windows/百子櫃.exe" -no-open -idle 5m)
           NODE_PATH="$(cygpath -w "$RUNNER_TEMP/pw/node_modules")" node build/e2e/e2e.cjs "$URL" "$H" chromium shots
-      - name: TEMP
-        if: always()
-        run: for f in 2map 8ai 11clean; do echo "@@$f"; base64 -w 4000 shots/$f.png; done; echo @@end
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'workflow_dispatch'
         with:

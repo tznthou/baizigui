@@ -21,6 +21,7 @@ if win: # Windows 檔名不能有角括號；另外放捷徑檔、隱藏的 desk
     import ctypes
     w('&lt;img src=x onerror=alert(1)&gt;.txt',3); w('Word.lnk',1); w('desktop.ini',1); ctypes.windll.kernel32.SetFileAttributesW(d+'/desktop.ini',6)
     os.makedirs(d+'/小工具',exist_ok=True); w('小工具/tool.exe',300,90); w('小工具/tool.dll',300,90); w('舊版安裝程式.exe',300,90)
+    os.remove(d+'/未命名.xyz') # 總數維持 40 個，假 AI 才會一批問完
 else:
     if not os.path.lexists(d+'/hosts捷徑'): os.symlink('/etc/hosts',d+'/hosts捷徑')
     w('<img src=x onerror=alert(1)>.txt',3)

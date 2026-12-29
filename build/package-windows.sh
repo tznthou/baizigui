@@ -15,3 +15,4 @@ PY=$(command -v python3 || command -v python)
 "$PY" -c 'import sys, zipfile
 with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z: z.write(sys.argv[2], "百子櫃.exe")' dist/baizigui-windows.zip "$OUT/百子櫃.exe"
 ls -lh "$OUT" dist/baizigui-windows.zip
+sha256sum "$OUT/百子櫃.exe"

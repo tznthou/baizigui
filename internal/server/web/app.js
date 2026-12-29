@@ -153,7 +153,9 @@ function setMap(m) {
   for (const b of $('places').children) b.setAttribute('aria-current', String(b.dataset.path === st.root));
   const sep = st.info.sep, base = st.root.endsWith(sep) ? st.root.slice(0, -1) : st.root; // 磁碟最上層（/ 或 C:\）自己就帶分隔字元
   const parts = m.path === st.root ? [] : m.path.slice(base.length + 1).split(sep);
-  const crumbs = [el('li', {}, crumb(pretty(st.root), st.root, !parts.length))];
+  // Windows 的完整路徑很長，放在這裡會被截掉尾巴；上面的輸入框已經有完整的，這裡只留資料夾名稱。
+  const top = onWin() ? base.split(sep).pop() : pretty(st.root);
+  const crumbs = [el('li', {}, crumb(top, st.root, !parts.length))];
   let p = base;
   parts.forEach((x, i) => { p += sep + x; crumbs.push(el('li', {}, crumb(x, p, i === parts.length - 1))); });
   $('crumbs').replaceChildren(...crumbs);
