@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/text/encoding/traditionalchinese"
 
+	"baizigui/internal/fsx"
 	"baizigui/internal/plan"
 )
 
@@ -164,6 +165,29 @@ func Test提案後被換掉就不看(t *testing.T) {
 	_ = os.WriteFile(path, []byte("換過的內容換過的內容換過的內容換過"), 0o600)
 	if s, err := Read(context.Background(), path, p.Items[0], true, noShot); !errors.Is(err, ErrNothing) {
 		t.Errorf("%q %v", s.Text, err)
+	}
+}
+
+func Test只在雲端的檔案不碰(t *testing.T) {
+	d := t.TempDir()
+	path := filepath.Join(d, "a.jpg")
+	_ = os.WriteFile(path, nil, 0o600)
+	if err := os.Truncate(path, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(path); err != nil || !fsx.Dataless(fi) {
+		t.Skip("這個檔案系統做不出只有佔位的檔案")
+	}
+	p, err := plan.Sort(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Read(context.Background(), path, p.Items[0], true, func(context.Context, string) ([]byte, string, error) {
+		t.Error("一讀就會觸發下載")
+		return []byte("x"), "image/png", nil
+	})
+	if !errors.Is(err, ErrNothing) {
+		t.Error(err)
 	}
 }
 

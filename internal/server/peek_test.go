@@ -87,7 +87,7 @@ func (b *brain) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if b.broken || image && b.noEyes {
+		if b.broken || image && b.noEyes || strings.Contains(in.Files[0].Name, "壞") {
 			w.WriteHeader(400)
 			return
 		}
@@ -330,6 +330,21 @@ func Test連續失敗就不再試(t *testing.T) {
 	}
 	if len(seen) != maxFails {
 		t.Errorf("試了 %d 個", len(seen))
+	}
+}
+
+func Test零星失敗不會停(t *testing.T) {
+	s, home := start(t)
+	d := filepath.Join(home, "d")
+	for _, n := range []string{"1壞", "2壞", "3好", "4壞", "5好"} { // 失敗三次，但沒有連續
+		put(t, filepath.Join(d, n+".txt"), n+"：這份筆記的內容要夠長才會看")
+	}
+	local := newBrain(t, seeing)
+	s.cfg.Profiles[ai.Ollama] = ai.Profile{BaseURL: local.URL}
+	s.cfg.PeekModel = "m"
+	m := planWith(t, s, d)
+	if m["peekError"] != nil || !strings.Contains(notesOf(m), "看了 2 個檔案的內容，其他只看檔名") {
+		t.Errorf("%v %s", m["peekError"], notesOf(m))
 	}
 }
 

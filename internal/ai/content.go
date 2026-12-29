@@ -198,9 +198,9 @@ func dated(d, text string) bool {
 			}
 		}
 	}
-	for i, n := range reNumber.FindAllString(d, -1) {
+	for _, n := range reNumber.FindAllString(d, -1) {
 		v, _ := strconv.Atoi(n)
-		if !have[v] && (i > 0 || !have[v-1911]) {
+		if !have[v] && !have[v-1911] {
 			return false
 		}
 	}
