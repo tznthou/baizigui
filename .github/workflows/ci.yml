@@ -13,6 +13,23 @@ on:
 permissions:
   contents: read
 jobs:
+  # main.go 的版號還沒有對應的 tag，合併進 main 後就打包並發布
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      release: ${{ steps.v.outputs.release }}
+      pack: ${{ steps.v.outputs.release == 'true' || github.event_name == 'workflow_dispatch' }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          V=$(sed -n 's/^var version = "\([0-9.]*\)".*/\1/p' main.go); test -n "$V"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+          [ "$GITHUB_EVENT_NAME" = push ] || exit 0
+          rc=0; git ls-remote --exit-code --tags origin "refs/tags/v$V" || rc=$?
+          case $rc in 0) ;; 2) echo "release=true" >> "$GITHUB_OUTPUT" ;; *) exit $rc ;; esac
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -25,6 +42,7 @@ jobs:
       - run: go test -race ./...
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
   windows:
+    needs: version
     if: github.event_name != 'workflow_dispatch' || inputs.platform != 'mac'
     runs-on: windows-latest
     timeout-minutes: 20
@@ -36,14 +54,14 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: go test ./...
-      # 打包和完整流程比較久，只有手動觸發時才跑
-      - if: github.event_name == 'workflow_dispatch'
+      # 打包和完整流程比較久，只有手動觸發和發布新版時才跑
+      - if: needs.version.outputs.pack == 'true'
         run: build/package-windows.sh
       - name: 對打包好的執行檔做一輪操作
-        if: github.event_name == 'workflow_dispatch'
+        if: needs.version.outputs.pack == 'true'
         run: python build/smoke-windows.py "dist/windows/百子櫃.exe"
       - name: 用 Edge 走一遍完整流程
-        if: github.event_name == 'workflow_dispatch'
+        if: needs.version.outputs.pack == 'true'
         run: |
           H="$(cygpath -m "$USERPROFILE")/baizigui-e2e"; mkdir -p shots "$RUNNER_TEMP/pw"
           python build/e2e/seed.py "$H"
@@ -55,18 +73,19 @@ jobs:
           URL=$(USERPROFILE="$(cygpath -w "$H-2")" BAIZIGUI_DATA="$(cygpath -w "$H-2/data")" "dist/windows/百子櫃.exe" -no-open -idle 1m)
           NODE_PATH="$(cygpath -w "$RUNNER_TEMP/pw/node_modules")" node build/e2e/habits.cjs "$URL" "$H-2" chromium shots
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always() && needs.version.outputs.pack == 'true'
         with:
           name: shots-windows
           path: shots
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch'
+        if: needs.version.outputs.pack == 'true'
         with:
           name: baizigui-windows
-          path: dist/windows
-  # macOS 的執行時間比較貴，只有手動觸發時才跑
+          path: dist/baizigui-windows.zip
+  # macOS 的執行時間比較貴，只有手動觸發和發布新版時才跑
   mac:
-    if: github.event_name == 'workflow_dispatch' && inputs.platform != 'windows'
+    needs: version
+    if: needs.version.outputs.pack == 'true' && inputs.platform != 'windows'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -105,3 +124,23 @@ jobs:
         with:
           name: baizigui-mac
           path: dist/baizigui-mac.zip
+  release:
+    needs: [version, linux, windows, mac]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: baizigui-*
+          path: files
+          merge-multiple: true
+      - run: |
+          (cd files && sha256sum baizigui-mac.zip baizigui-windows.zip | tee SHA256SUMS.txt)
+          gh release create "$TAG" files/* --target "$GITHUB_SHA" --title "百子櫃 ${TAG#v}" --notes-file build/release-notes.md --generate-notes
