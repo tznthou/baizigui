@@ -44,7 +44,11 @@ func RenameNoReplace(oldPath, newPath string) error {
 	case !errors.Is(err, errUnsupported):
 		return err
 	}
-	// 檔案系統不支援原子的「不覆蓋」旗標（例如 exFAT、部分網路磁碟）：先檢查再搬。
+	return renameChecked(oldPath, newPath)
+}
+
+// renameChecked 是檔案系統不支援「不覆蓋」旗標時的退路（例如 exFAT、部分網路磁碟）：先檢查再搬。
+func renameChecked(oldPath, newPath string) error {
 	if _, err := os.Lstat(newPath); err == nil {
 		return ErrExists
 	} else if !errors.Is(err, fs.ErrNotExist) {

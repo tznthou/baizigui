@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"baizigui/internal/plan"
 )
@@ -145,6 +146,23 @@ func Test提案後檔案變動就不搬(t *testing.T) {
 	}
 	if body(t, filepath.Join(d, "a.txt")) != "改過而且變長" {
 		t.Error("變動過的檔案被搬走")
+	}
+}
+
+func Test大小一樣但改過內容也不搬(t *testing.T) {
+	d, m, p := setup(t, map[string]string{"a.txt": "AAAA"})
+	f := filepath.Join(d, "a.txt")
+	put(t, f, "BBBB")
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(f, later, later); err != nil {
+		t.Fatal(err)
+	}
+	r, err := m.Apply(p, to(p, "文件"))
+	if err != nil || r.Moved != 0 || len(r.Failed) != 1 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if body(t, f) != "BBBB" {
+		t.Error("檔案被搬走")
 	}
 }
 

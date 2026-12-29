@@ -7,25 +7,29 @@ import (
 	"testing"
 )
 
-func TestRenameNoReplace(t *testing.T) {
-	d := t.TempDir()
-	a, b := filepath.Join(d, "a"), filepath.Join(d, "b")
-	for p, s := range map[string]string{a: "A", b: "B"} {
-		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := RenameNoReplace(a, b); !errors.Is(err, ErrExists) {
-		t.Fatalf("得到 %v", err)
-	}
-	if s, _ := os.ReadFile(b); string(s) != "B" {
-		t.Fatal("被覆蓋了")
-	}
-	if err := RenameNoReplace(a, filepath.Join(d, "c")); err != nil {
-		t.Fatal(err)
-	}
-	if err := RenameNoReplace(a, filepath.Join(d, "e")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("得到 %v", err)
+func Test搬動不覆蓋(t *testing.T) {
+	for name, rename := range map[string]func(string, string) error{"原子": RenameNoReplace, "退路": renameChecked} {
+		t.Run(name, func(t *testing.T) {
+			d := t.TempDir()
+			a, b := filepath.Join(d, "a"), filepath.Join(d, "b")
+			for p, s := range map[string]string{a: "A", b: "B"} {
+				if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := rename(a, b); !errors.Is(err, ErrExists) {
+				t.Fatalf("得到 %v", err)
+			}
+			if s, _ := os.ReadFile(b); string(s) != "B" {
+				t.Fatal("被覆蓋了")
+			}
+			if err := rename(a, filepath.Join(d, "c")); err != nil {
+				t.Fatal(err)
+			}
+			if err := rename(a, filepath.Join(d, "e")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("得到 %v", err)
+			}
+		})
 	}
 }
 
