@@ -12,8 +12,8 @@ import (
 	"baizigui/internal/plan"
 )
 
-// picker 假裝是 AI：檔名有「發票」的收進發票，其他留著，並記下收到的內容。
-func picker(t *testing.T, s *Server, code int) *strings.Builder {
+// chooser 假裝是 AI：檔名有「發票」的收進發票，其他留著，並記下收到的內容。
+func chooser(t *testing.T, s *Server, code int) *strings.Builder {
 	t.Helper()
 	got := &strings.Builder{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +56,7 @@ func Test跨資料夾彙整(t *testing.T) {
 	for _, n := range []string{"2026/甲/發票 1.pdf", "2026/甲/合約.pdf", "2025/乙/發票 2.pdf", "沒勾/發票 3.pdf", "專案/go.mod", "專案/發票 4.pdf"} {
 		put(t, filepath.Join(d, n), n)
 	}
-	got := picker(t, s, 200)
+	got := chooser(t, s, 200)
 	m := decode(t, call(s, "POST", "/api/folders", map[string]any{"path": d}, nil))
 	if n := len(m["folders"].([]any)); n != 6 || m["max"].(float64) != plan.MaxItems {
 		t.Fatalf("%d 列：%v", n, m)
@@ -91,7 +91,7 @@ func Test彙整時AI失敗不會亂搬(t *testing.T) {
 	s, home := start(t)
 	d := filepath.Join(home, "客戶")
 	put(t, filepath.Join(d, "甲/發票.pdf"), "x")
-	picker(t, s, 401)
+	chooser(t, s, 401)
 	w := call(s, "POST", "/api/plan", map[string]any{"path": d, "picks": []plan.Pick{{Rel: "甲", Deep: true}}, "want": "發票"}, nil)
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "error") {
 		t.Errorf("%d %s", w.Code, w.Body)
