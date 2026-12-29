@@ -57,13 +57,20 @@ const cluster = 4096 // NTFS 預設的配置單位
 
 // Usage 只估用量、不問身分，掃描大量檔案時才不會慢下來。
 func Usage(path string, fi fs.FileInfo) Stat {
+	if fi.IsDir() {
+		return Stat{Nlink: 1}
+	}
+	return usage(attrs(fi), fi.Size(), func() string { return path })
+}
+
+func usage(attrs uint32, size int64, path func() string) Stat {
 	s := Stat{Nlink: 1}
-	switch a := attrs(fi); {
-	case fi.IsDir() || dataless(fi):
-	case a&(windows.FILE_ATTRIBUTE_COMPRESSED|windows.FILE_ATTRIBUTE_SPARSE_FILE) != 0:
-		s.Alloc = compressedSize(path, fi.Size())
+	switch {
+	case attrs&cloud != 0:
+	case attrs&(windows.FILE_ATTRIBUTE_COMPRESSED|windows.FILE_ATTRIBUTE_SPARSE_FILE) != 0:
+		s.Alloc = compressedSize(path(), size)
 	default:
-		s.Alloc = (fi.Size() + cluster - 1) / cluster * cluster
+		s.Alloc = (size + cluster - 1) / cluster * cluster
 	}
 	return s
 }
@@ -81,8 +88,10 @@ func compressedSize(path string, fallback int64) int64 {
 	return int64(high)<<32 | int64(uint32(low))
 }
 
+// cloud 是內容不在本機的檔案會有的屬性。
+const cloud = windows.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | windows.FILE_ATTRIBUTE_RECALL_ON_OPEN | windows.FILE_ATTRIBUTE_OFFLINE
+
 func dataless(fi fs.FileInfo) bool {
-	const cloud = windows.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | windows.FILE_ATTRIBUTE_RECALL_ON_OPEN | windows.FILE_ATTRIBUTE_OFFLINE
 	return !fi.IsDir() && attrs(fi)&cloud != 0
 }
 

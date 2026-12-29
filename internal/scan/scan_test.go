@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
+	"baizigui/internal/fsx"
 	"baizigui/internal/kind"
 )
 
@@ -98,6 +100,103 @@ func Test只留最大的幾個檔案(t *testing.T) {
 	}
 }
 
+// 照最老實的方法一個一個查，跟 Run 的結果對照。BAIZI_CHECK 可以指定真實的資料夾。
+func Test和逐一查詢的結果一樣(t *testing.T) {
+	d := t.TempDir()
+	for i := range 300 {
+		put(t, filepath.Join(d, fmt.Sprintf("甲%d/乙%d/檔案 %d.pdf", i%7, i%31, i)), i*97)
+	}
+	put(t, filepath.Join(d, "甲1/Demo.app/Contents/bin"), 9000)
+	put(t, filepath.Join(d, "甲2/空檔.txt"), 0)
+	for i := range 40 { // 分散在各處的硬連結，同時掃也只能算一次
+		if err := os.Link(filepath.Join(d, "甲0/乙0/檔案 217.pdf"), filepath.Join(d, fmt.Sprintf("甲%d/連結 %d", i%7, i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.Symlink("/", filepath.Join(d, "甲3/捷徑"))
+	deep := d
+	for i := range 60 {
+		deep = filepath.Join(deep, fmt.Sprintf("深%d", i))
+	}
+	put(t, filepath.Join(deep, "底.txt"), 5000)
+
+	for _, root := range append([]string{d}, filepath.SplitList(os.Getenv("BAIZI_CHECK"))...) {
+		rfi, err := os.Stat(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dev := fsx.Usage(root, rfi).Dev
+		var files, size int64
+		seen := map[uint64]bool{}
+		_ = filepath.WalkDir(root, func(p string, e os.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			fi, err := os.Lstat(p)
+			if err != nil {
+				return nil
+			}
+			st := fsx.Usage(p, fi)
+			if fi.IsDir() {
+				if st.Dev != dev || p == "/System/Volumes" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			files++
+			if st.Nlink <= 1 || !seen[st.Ino] {
+				size += st.Alloc
+			}
+			seen[st.Ino] = st.Nlink > 1
+			return nil
+		})
+		r, err := Run(context.Background(), root, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Files != files || r.Size != size {
+			t.Errorf("%s：%d 個 %d，應該是 %d 個 %d", root, r.Files, r.Size, files, size)
+		}
+		t.Logf("%s：%d 個檔案，%d MB", root, files, size>>20)
+	}
+}
+
+func Test取消會停下來(t *testing.T) {
+	d := t.TempDir()
+	for i := range 400 {
+		put(t, filepath.Join(d, fmt.Sprintf("%d/%d/f", i%20, i)), 1)
+	}
+	for i := range 50 {
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(time.Duration(i)*20*time.Microsecond, cancel)
+		_, err := Run(ctx, d, nil) // 不能卡住，也不能把掃到一半的當成結果
+		if err == nil && ctx.Err() != nil && i == 0 {
+			t.Error("取消後不該有結果")
+		}
+		cancel()
+	}
+}
+
+// BAIZI_BENCH 指定資料夾，比較同時讀幾個最快。
+func BenchmarkRun(b *testing.B) {
+	root := os.Getenv("BAIZI_BENCH")
+	if root == "" {
+		b.Skip("沒有指定 BAIZI_BENCH")
+	}
+	old := workers
+	defer func() { workers = old }()
+	for _, n := range []int{1, 2, 4, 6, 8, 16, 32} {
+		workers = func() int { return n }
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			for b.Loop() {
+				if _, err := Run(context.Background(), root, nil); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func TestRun錯誤(t *testing.T) {
 	d := t.TempDir()
 	put(t, filepath.Join(d, "f"), 1)
@@ -108,5 +207,40 @@ func TestRun錯誤(t *testing.T) {
 	cancel()
 	if _, err := Run(ctx, d, nil); err == nil {
 		t.Error("取消後應該回傳錯誤")
+	}
+}
+
+// 同樣大的照名稱排，沒列出來的也要算進數量，重掃時畫面才不會跳動。
+func Test一樣大的順序固定(t *testing.T) {
+	root := t.TempDir()
+	const n = 60
+	for i := range n {
+		i = i * 37 % n // 不照名稱順序建立
+		p := filepath.Join(root, fmt.Sprintf("d%02d", i))
+		if err := os.Mkdir(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range []string{filepath.Join(p, "x"), filepath.Join(root, fmt.Sprintf("f%02d", i))} {
+			if err := os.WriteFile(f, make([]byte, 5000), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	d, err := Run(context.Background(), root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Dirs) != n || len(d.Top) != topFiles || d.RestN != n-topFiles || d.Rest != (n-topFiles)*d.Top[0].Size || d.Files != 2*n {
+		t.Fatalf("%d 個資料夾、%d 個檔案，沒列出 %d 個共 %d，總共 %d", len(d.Dirs), len(d.Top), d.RestN, d.Rest, d.Files)
+	}
+	for i := range d.Dirs {
+		if want := fmt.Sprintf("d%02d", i); d.Dirs[i].Name != want {
+			t.Fatalf("第 %d 個資料夾是 %s", i, d.Dirs[i].Name)
+		}
+	}
+	for i := range d.Top {
+		if want := fmt.Sprintf("f%02d", i); d.Top[i].Name != want {
+			t.Fatalf("第 %d 個檔案是 %s", i, d.Top[i].Name)
+		}
 	}
 }

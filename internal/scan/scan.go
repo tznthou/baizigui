@@ -3,14 +3,18 @@
 package scan
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"unsafe"
 
 	"baizigui/internal/fsx"
 	"baizigui/internal/kind"
@@ -19,7 +23,6 @@ import (
 const (
 	topFiles  = 40
 	pruneSize = 4 << 20
-	readBatch = 256
 )
 
 // File 是一個檔案的用量。
@@ -50,14 +53,19 @@ type Progress struct {
 	Bytes atomic.Int64
 }
 
-type inode struct{ dev, ino uint64 }
-
 type walker struct {
 	ctx  context.Context
 	dev  uint64
-	seen map[inode]struct{}
 	prog *Progress
+
+	run chan struct{} // 同時讀幾個資料夾；拿到一格才能動
+
+	mu   sync.Mutex
+	seen map[uint64]struct{} // 算過的硬連結。只掃同一顆磁碟，所以編號就夠了
 }
+
+// workers 是同時讀幾個資料夾。等磁碟的時間多過計算，所以比核心數多一些；再多就只是互相等。
+var workers = func() int { return min(max(2*runtime.GOMAXPROCS(0), 4), 16) }
 
 // Run 掃描 root。
 func Run(ctx context.Context, root string, prog *Progress) (*Dir, error) {
@@ -71,10 +79,14 @@ func Run(ctx context.Context, root string, prog *Progress) (*Dir, error) {
 	if prog == nil {
 		prog = &Progress{}
 	}
-	w := &walker{ctx: ctx, dev: fsx.Usage(root, fi).Dev, seen: map[inode]struct{}{}, prog: prog}
+	w := &walker{ctx: ctx, dev: fsx.Usage(root, fi).Dev, seen: map[uint64]struct{}{}, prog: prog, run: make(chan struct{}, workers())}
+	w.run <- struct{}{}
 	d := w.walk(root, filepath.Base(root), 0)
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if d == nil {
+		return nil, errors.New("這個資料夾剛剛不見了")
 	}
 	if d.Denied {
 		return nil, os.ErrPermission
@@ -82,40 +94,36 @@ func Run(ctx context.Context, root string, prog *Progress) (*Dir, error) {
 	return d, nil
 }
 
+// walk 讀一個資料夾和底下的全部。呼叫的人要先占住 run 的一格。在別的磁碟上時回傳 nil。
 func (w *walker) walk(path, name string, depth int) *Dir {
 	d := &Dir{Name: name}
-	f, err := os.Open(path)
-	if err != nil {
-		d.Denied = true
-		return d
-	}
 	var subs []string
-	for {
-		if w.ctx.Err() != nil {
-			break
+	other := false
+	err := fsx.List(path, func(dev uint64) bool {
+		other = dev != w.dev
+		return !other && w.ctx.Err() == nil
+	}, func(e *fsx.Entry) bool {
+		if e.Dir {
+			subs = append(subs, strings.Clone(e.Name))
+		} else {
+			w.addFile(d, e)
 		}
-		ents, err := f.ReadDir(readBatch)
-		for _, e := range ents {
-			if e.IsDir() {
-				subs = append(subs, e.Name())
-				continue
-			}
-			fi, err := e.Info()
-			if err != nil {
-				continue
-			}
-			w.addFile(d, filepath.Join(path, fi.Name()), fi)
-		}
-		if err != nil {
-			if err != io.EOF && len(ents) == 0 && d.Files == 0 && len(subs) == 0 {
-				d.Denied = true
-			}
-			break
-		}
+		return w.ctx.Err() == nil
+	})
+	if other {
+		return nil
 	}
-	f.Close() // 先關檔再往下走，深層資料夾才不會吃光檔案描述子
+	if err != nil && d.Files == 0 && len(subs) == 0 {
+		d.Denied = true
+	}
+	w.prog.Files.Add(d.Files)
+	w.prog.Bytes.Add(d.Size)
 
-	for _, s := range subs {
+	// 有空的格子就分出去同時做，沒有就自己做。到這裡檔案都關了，深層資料夾不會吃光檔案描述子。
+	kids := make([]*Dir, len(subs))
+	var wg sync.WaitGroup
+	spawned := false
+	for i, s := range subs {
 		if w.ctx.Err() != nil {
 			break
 		}
@@ -123,15 +131,32 @@ func (w *walker) walk(path, name string, depth int) *Dir {
 		if p == "/System/Volumes" || p == "/proc" || p == "/dev" || p == "/sys" {
 			continue
 		}
-		fi, err := os.Lstat(p)
-		if err != nil || !fi.IsDir() {
+		if i == len(subs)-1 { // 最後一個自己做，不用等別人
+			kids[i] = w.walk(p, s, depth+1)
+			break
+		}
+		select {
+		case w.run <- struct{}{}:
+			spawned = true
+			wg.Go(func() {
+				kids[i] = w.walk(p, s, depth+1)
+				<-w.run
+			})
+		default:
+			kids[i] = w.walk(p, s, depth+1)
+		}
+	}
+	if spawned {
+		<-w.run // 等的時候把格子讓出來
+		wg.Wait()
+		w.run <- struct{}{}
+	}
+
+	for _, c := range kids {
+		if c == nil {
 			continue
 		}
-		if fsx.Usage(p, fi).Dev != w.dev {
-			continue
-		}
-		c := w.walk(p, s, depth+1)
-		if kind.IsPackage(s) {
+		if kind.IsPackage(c.Name) {
 			c.Opaque = true
 			c.Dirs, c.Top, c.Rest, c.RestN = nil, nil, 0, 0
 		}
@@ -142,47 +167,59 @@ func (w *walker) walk(path, name string, depth int) *Dir {
 		}
 		d.Dirs = append(d.Dirs, c)
 	}
-	sort.Slice(d.Dirs, func(i, j int) bool { return d.Dirs[i].Size > d.Dirs[j].Size })
 	if depth >= 2 && d.Size < pruneSize {
 		d.Dirs, d.Top, d.Rest, d.RestN = nil, nil, 0, 0
 		d.Pruned = true
+		return d
 	}
+	// 同樣大的照名稱排，重掃時畫面才不會自己跳動
+	slices.SortFunc(d.Dirs, func(a, b *Dir) int { return cmp.Or(cmp.Compare(b.Size, a.Size), strings.Compare(a.Name, b.Name)) })
+	d.Dirs, d.Top = slices.Clip(d.Dirs), slices.Clip(d.Top)
 	return d
 }
 
-func (w *walker) addFile(d *Dir, path string, fi os.FileInfo) {
-	st := fsx.Usage(path, fi)
-	size := st.Alloc
-	if st.Nlink > 1 && fi.Mode().IsRegular() {
-		k := inode{st.Dev, st.Ino}
-		if _, dup := w.seen[k]; dup {
+func (w *walker) addFile(d *Dir, e *fsx.Entry) {
+	size := e.Alloc
+	if e.Nlink > 1 {
+		w.mu.Lock()
+		if _, dup := w.seen[e.Ino]; dup {
 			size = 0 // 硬連結共用同一份空間，只算一次
 		}
-		w.seen[k] = struct{}{}
+		w.seen[e.Ino] = struct{}{}
+		w.mu.Unlock()
 	}
-	k := kind.Of(fi.Name())
+	k := kind.Of(e.Name)
 	d.Size += size
 	d.Files++
 	d.Kinds[k] += size
-	w.prog.Files.Add(1)
-	w.prog.Bytes.Add(size)
 
 	n := len(d.Top)
-	if n == topFiles && size <= d.Top[n-1].Size {
+	after := func(f File) bool { return f.Size < size || f.Size == size && f.Name > e.Name }
+	if n == topFiles && !after(d.Top[n-1]) {
 		d.Rest += size
 		d.RestN++
 		return
 	}
-	i := sort.Search(n, func(i int) bool { return d.Top[i].Size < size })
-	d.Top = append(d.Top, File{})
-	copy(d.Top[i+1:], d.Top[i:])
-	d.Top[i] = File{fi.Name(), size, k}
-	if len(d.Top) > topFiles {
-		last := d.Top[topFiles]
-		d.Rest += last.Size
+	if n == topFiles {
+		n--
+		d.Rest += d.Top[n].Size
 		d.RestN++
-		d.Top = d.Top[:topFiles]
+		d.Top = d.Top[:n]
 	}
+	i := sort.Search(n, func(i int) bool { return after(d.Top[i]) })
+	d.Top = slices.Insert(d.Top, i, File{strings.Clone(e.Name), size, k})
+}
+
+// Cost 粗估這份結果占多少記憶體。
+func (d *Dir) Cost() int64 {
+	n := int64(unsafe.Sizeof(*d)) + int64(len(d.Name)) + 8
+	for _, f := range d.Top {
+		n += int64(unsafe.Sizeof(f)) + int64(len(f.Name))
+	}
+	for _, c := range d.Dirs {
+		n += c.Cost()
+	}
+	return n
 }
 
 // Main 回傳占最多空間的種類。

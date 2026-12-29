@@ -31,6 +31,22 @@ await step('設定到一半',async()=>{await settings();
 await step('勾到一半去設定',async()=>{await open();await p.check('#use-ai');await p.check('#use-peek');await p.fill('#pref','照年份分');await p.click('#peek-set');ok(await p.evaluate(()=>document.activeElement.id==='s-peek-model'),'去設定時游標在該填的欄位');await p.fill('#s-peek-model','fake-eye');await save();
   ok(await p.isChecked('#use-ai')&&await p.isChecked('#use-peek')&&await p.inputValue('#pref')==='照年份分','從設定回來，勾好的和填好的都還在')});
 
+await step('切來切去',async()=>{const go=n=>p.click(`#places button[data-path$="${n}"]`),files=()=>p.textContent('#count');
+  await go('Downloads');await p.waitForFunction(()=>st.map&&st.map.path.endsWith('Downloads')&&!st.stale);const a=await files();await go('Desktop');await p.waitForFunction(()=>st.map.path.endsWith('Desktop'));
+  fs.writeFileSync(H+'/Downloads/後來才有.txt','x'.repeat(9000));await p.waitForTimeout(2200);
+  // 掃描先卡住，才看得出來畫面是用記住的結果
+  let free;const gate=new Promise(r=>free=r);await p.route('**/api/scan',async r=>{await gate;await r.continue()});
+  await go('Downloads');await p.waitForFunction(()=>st.map.path.endsWith('Downloads'));ok(await files()===a&&await p.isHidden('#v-busy'),'切回看過的資料夾，不用等掃描');
+  await p.waitForSelector('#fresh:not([hidden])');ok(true,'畫面說正在更新');await p.fill('#path','~/打到一半');await p.focus('#path');free();
+  await p.waitForFunction(o=>document.querySelector('#count').textContent!==o,a);ok(await p.isHidden('#fresh')&&(await files())!==a,`背景更新完會換成最新的 ${a} -> ${await files()}`);ok(await p.inputValue('#path')==='~/打到一半','更新時不會蓋掉正在打的路徑');await p.unroute('**/api/scan');
+  await go('Desktop');await p.waitForFunction(()=>st.map.path.endsWith('Desktop'));await p.waitForTimeout(2200);fs.unlinkSync(H+'/Downloads/後來才有.txt');
+  // 更新到一半走進子資料夾、焦點停在色塊上
+  await p.route('**/api/scan',async r=>{await new Promise(f=>setTimeout(f,900));await r.continue().catch(()=>{})});await go('Downloads');await p.waitForSelector('.tile.dir');const name=await p.evaluate(()=>{const t=document.querySelector('.tile.dir');t.focus();return t.dataset.name});
+  await p.waitForFunction(()=>!st.stale);await p.waitForTimeout(100);ok(await p.evaluate(()=>document.activeElement.dataset.name)===name,'背景更新後，焦點還在同一塊');
+  await go('Desktop');await p.waitForFunction(()=>st.map.path.endsWith('Desktop'));await p.waitForTimeout(2200);await go('Downloads');await p.waitForSelector('.tile.dir');await p.click('.tile.dir');await p.waitForFunction(()=>st.map.path!==st.root);const at=await p.evaluate(()=>st.map.path);await p.waitForFunction(()=>!st.stale);ok(await p.evaluate(()=>st.map.path)===at,'更新到一半走進子資料夾，不會被拉回上層');
+  // 更新到一半就去分抽屜
+  await go('Desktop');await p.waitForFunction(()=>st.map.path.endsWith('Desktop'));await p.waitForTimeout(2200);await go('Downloads');await p.waitForFunction(()=>st.map.path.endsWith('Downloads')&&st.stale);if(await p.isChecked('#use-ai'))await p.uncheck('#use-ai');await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');ok(await p.isHidden('#toast'),'更新到一半就能去分抽屜');await p.click('#plan-back');await p.waitForFunction(()=>!st.stale);await p.unroute('**/api/scan');await open()});
+
 await step('忙的時候',async()=>{if(!await p.isChecked('#use-ai'))await p.check('#use-ai');await p.uncheck('#use-peek');const w=p.click('#do-plan');await p.waitForSelector('#v-busy:not([hidden])');ok(await p.isDisabled('#open-history')&&await p.isDisabled('#places button')&&await p.isDisabled('#go button'),'忙的時候不能按的按鈕會變灰');await w;await p.click('#skip');await p.waitForSelector('#v-plan:not([hidden])');ok(await p.isEnabled('#open-history'),'忙完就恢復')});
 await p.click('#plan-back').catch(()=>{});await p.uncheck('#use-ai').catch(()=>{});await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');
 

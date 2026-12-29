@@ -57,8 +57,8 @@ type Server struct {
 
 	mu    sync.Mutex
 	cfg   Config
-	root  string
-	tree  *scan.Dir
+	shots []*shot // 看過的資料夾，見 shelf.go
+	sweep *time.Timer
 	plans map[string]*plan.Plan
 	codes map[string]time.Time
 	seen  map[seenKey]ai.Seen // 看過的內容，只放記憶體，不寫進磁碟；拿著 heavy 才能用
@@ -440,18 +440,13 @@ func (s *Server) scan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.end()
-	s.mu.Lock()
-	s.tree = nil // 先放掉舊的，新舊兩棵樹不同時占記憶體
-	s.mu.Unlock()
 	t, err := scan.Run(r.Context(), root, pr)
 	if err != nil {
 		fail(w, http.StatusBadRequest, explain(err))
 		return
 	}
-	s.mu.Lock()
-	s.root, s.tree = root, t
-	s.mu.Unlock()
-	debug.FreeOSMemory()
+	s.remember(root, t)
+	s.tidy()
 	reply(w, s.describe(root, t))
 }
 
@@ -461,20 +456,29 @@ func (s *Server) viewMap(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, explain(err))
 		return
 	}
-	s.mu.Lock()
-	root, t := s.root, s.tree
-	s.mu.Unlock()
-	if t == nil {
-		fail(w, http.StatusConflict, "還沒有掃描")
+	d, at, known := s.recall(path)
+	if r.URL.Query().Has("cached") { // 只問記不記得，不記得就讓畫面自己決定要不要掃
+		if d == nil {
+			reply(w, map[string]any{})
+			return
+		}
+		m := s.describe(path, d)
+		m["stale"] = time.Since(at) > freshFor
+		reply(w, m)
 		return
 	}
-	rel, err := filepath.Rel(root, path)
-	if err != nil || !filepath.IsLocal(rel) {
-		fail(w, http.StatusBadRequest, "這個位置不在目前掃描的範圍裡")
+	if !known {
+		s.mu.Lock()
+		none := len(s.shots) == 0
+		s.mu.Unlock()
+		if none {
+			fail(w, http.StatusConflict, "還沒有掃描")
+			return
+		}
+		fail(w, http.StatusBadRequest, "這個位置不在看過的範圍裡")
 		return
 	}
-	d := t.Find(rel)
-	if d == nil || d.Opaque {
+	if d == nil {
 		if d, err = scan.Run(r.Context(), path, nil); err != nil {
 			fail(w, http.StatusBadRequest, explain(err))
 			return
@@ -698,6 +702,7 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pg.flow.pile(pileOf(p, in.Moves))
+	defer s.forget()
 	res, err := s.mov.ApplyWatch(p, in.Moves, pg.flow.moved)
 	if res != nil {
 		s.mu.Lock()
@@ -725,6 +730,7 @@ func (s *Server) undo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.end()
+	defer s.forget()
 	res, err := s.mov.UndoWatch(in.Batch, pg.flow.moved)
 	if err != nil {
 		fail(w, http.StatusBadRequest, explain(err))

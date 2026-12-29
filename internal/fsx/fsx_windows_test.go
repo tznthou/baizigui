@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -137,5 +138,70 @@ func Test很長的路徑(t *testing.T) {
 	}
 	if _, err := Resolve(d); err != nil {
 		t.Error(err)
+	}
+}
+
+// 快的讀法要和標準函式庫說的一模一樣，包含連接點、壓縮檔、雲端檔案、怪檔名和很長的路徑。
+func Test快速列出和標準函式庫一致(t *testing.T) {
+	root := t.TempDir()
+	deep := root
+	for range 6 {
+		deep = filepath.Join(deep, strings.Repeat("長", 50))
+	}
+	empty := filepath.Join(root, "空的")
+	for _, d := range []string{deep, empty} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{root, deep} {
+		for i, n := range []string{"a.txt", "照片 😀.jpg", ".開頭是點", "..兩個點", strings.Repeat("n", 200), "空檔"} {
+			make1(t, filepath.Join(d, n), i*5000%25000)
+		}
+		make1(t, filepath.Join(d, "雲端"), 9000)
+		setAttr(t, filepath.Join(d, "雲端"), windows.FILE_ATTRIBUTE_OFFLINE)
+		make1(t, filepath.Join(d, "隱藏"), 9000)
+		setAttr(t, filepath.Join(d, "隱藏"), windows.FILE_ATTRIBUTE_HIDDEN)
+	}
+	zip := filepath.Join(root, "壓縮")
+	make1(t, zip, 1<<20)
+	if out, err := exec.Command("compact", "/c", zip).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	link := filepath.Join(root, "連接點")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, empty).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+
+	read := func(f func(string, func(uint64) bool, func(*Entry) bool) error, p string) map[string]Entry {
+		m := map[string]Entry{}
+		if err := f(p, func(uint64) bool { return true }, func(e *Entry) bool { m[e.Name] = *e; return true }); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	for _, p := range []string{root, root + `\`, deep, empty, `C:\`, `C:\Windows\System32`} {
+		h, _, err := findFirst(p)
+		if err != nil {
+			t.Errorf("%s 沒有用到快的讀法：%v", p, err)
+			continue
+		}
+		_ = windows.FindClose(h)
+		fast, slow := read(list, p), read(listAny, p)
+		if !reflect.DeepEqual(fast, slow) {
+			t.Errorf("%s：快 %d 個，慢 %d 個", p, len(fast), len(slow))
+			for n, e := range slow {
+				if fast[n] != e {
+					t.Logf("%q：%+v，應該是 %+v", n, fast[n], e)
+				}
+			}
+		}
+	}
+	m := read(list, root)
+	if m["連接點"].Dir || !m["空的"].Dir || m["雲端"].Alloc != 0 || m["壓縮"].Alloc >= 1<<20 || m["照片 😀.jpg"].Alloc != 8192 {
+		t.Errorf("%+v", m)
+	}
+	if err := list(filepath.Join(root, "沒有"), func(uint64) bool { return true }, func(*Entry) bool { return true }); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%v", err)
 	}
 }

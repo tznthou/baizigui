@@ -10,6 +10,9 @@ on:
         type: choice
         options: [all, windows, mac]
         default: all
+      bench:
+        description: 和哪一版比速度（例如 v0.3.2，留空就不比）
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -82,6 +85,20 @@ jobs:
         with:
           name: baizigui-windows
           path: dist/baizigui-windows.zip
+      - name: 和舊版比速度
+        if: inputs.bench != ''
+        env: { OLD: "${{ inputs.bench }}" }
+        run: |
+          T="$(cygpath -m "$RUNNER_TEMP")"
+          git fetch -q --depth 1 origin tag "$OLD" && git worktree add -q "$T/old" "$OLD"
+          (cd "$T/old" && go build -trimpath -ldflags "-s -w" -o "$T/app-old.exe" .)
+          go build -trimpath -ldflags "-s -w" -o "$T/app-new.exe" .
+          python build/bench.py "$T/app-old.exe" "$T/app-new.exe" "$(cygpath -m "$USERPROFILE")/bench" "C:/Program Files" "$RUNNER_TOOL_CACHE"
+          BAIZI_BENCH="$(cygpath -m "$USERPROFILE")/bench/home/Documents" go test -run xxx -bench . ./internal/scan
+          B="$(cygpath -w "$USERPROFILE")\\bench"
+          O=$(USERPROFILE="$B\\home" BAIZIGUI_DATA="$B\\o" "$T/app-old.exe" -no-open -idle 3m)
+          N=$(USERPROFILE="$B\\home" BAIZIGUI_DATA="$B\\n" "$T/app-new.exe" -no-open -idle 3m)
+          NODE_PATH="$(cygpath -w "$RUNNER_TEMP/pw/node_modules")" node build/e2e/speed.cjs chromium "舊版=$O" "新版=$N"
   # macOS 的執行時間比較貴，只有手動觸發和發布新版時才跑
   mac:
     needs: version
@@ -93,6 +110,8 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: go test ./...
+      - name: 掃描結果和逐一查詢的一樣
+        run: BAIZI_CHECK=/usr:/System/Library/CoreServices:/opt/homebrew go test -count=1 -v -run 逐一查詢 ./internal/scan
       - run: build/package.sh
       - run: build/smoke.sh
       - name: 用 Finder 的方式打開 App
@@ -124,6 +143,19 @@ jobs:
         with:
           name: baizigui-mac
           path: dist/baizigui-mac.zip
+      - name: 和舊版比速度
+        if: inputs.bench != ''
+        env: { OLD: "${{ inputs.bench }}" }
+        run: |
+          git fetch -q --depth 1 origin tag "$OLD" && git worktree add -q "$RUNNER_TEMP/old" "$OLD"
+          (cd "$RUNNER_TEMP/old" && go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/app-old" .)
+          go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/app-new" .
+          python3 build/bench.py "$RUNNER_TEMP/app-old" "$RUNNER_TEMP/app-new" "$HOME/bench" /opt/homebrew /usr "$RUNNER_TOOL_CACHE"
+          BAIZI_BENCH="$HOME/bench/home/Documents" go test -run xxx -bench . ./internal/scan
+          O=$(HOME="$HOME/bench/home" BAIZIGUI_DATA="$HOME/bench/o" "$RUNNER_TEMP/app-old" -no-open -idle 3m)
+          N=$(HOME="$HOME/bench/home" BAIZIGUI_DATA="$HOME/bench/n" "$RUNNER_TEMP/app-new" -no-open -idle 3m)
+          NODE_PATH=/tmp/pw/node_modules node build/e2e/speed.cjs webkit "舊版=$O" "新版=$N"
+          rm -rf "$HOME/bench"
   release:
     needs: [version, linux, windows, mac]
     if: needs.version.outputs.release == 'true'
