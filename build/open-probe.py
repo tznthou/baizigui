@@ -18,7 +18,16 @@ def state(name):
     print(f"SHOT {n} {name} " + base64.b64encode(open(f"/tmp/{n}.jpg", "rb").read()).decode(), flush=True)
 def click(b): osa(f'tell application "System Events" to tell process "CoreServicesUIAgent" to click button "{b}" of window 1'); time.sleep(2)
 def reveal(p): osa('tell application "Finder"', "activate", f'reveal (POSIX file "{p}" as alias)', "end tell"); time.sleep(1.5)
-def go(): osa('tell application "Finder" to activate', 'tell application "System Events" to key code 125 using command down'); time.sleep(7)
+def pids(): return sh("pgrep -f MacOS/baizigui", show=False)
+def dialogs(): return sh("""osascript -e 'tell application "System Events" to tell process "CoreServicesUIAgent" to get value of every static text of every window'""", show=False).strip(", ")
+def settle():
+    """等到出現對話框或服務跑起來，最多 40 秒。"""
+    a, t = (pids(), dialogs()), time.time()
+    while time.time() - t < 40:
+        time.sleep(1); b = (pids(), dialogs())
+        if b[1] and "error" not in b[1] or b[0] != a[0] and os.path.exists(RUN): break
+    print(f"    等了 {time.time() - t:.0f} 秒", flush=True); time.sleep(2)
+def go(): osa('tell application "Finder" to activate', 'tell application "System Events" to key code 125 using command down'); settle()
 def dbl(p): reveal(p); go()
 def get(v):
     d = os.path.expanduser(f"~/Downloads/{v}"); os.makedirs(d)
@@ -32,18 +41,22 @@ def clean(): sh(f"xattr -dr com.apple.quarantine '{APP}'")
 s = sys.argv[1]
 sh("sw_vers -productVersion; uname -m")
 new = get("v0.4.3")
-if s == "fresh":
-    put(new); clean(); dbl(APP); state("新裝0.4.3")
-elif s == "replace":
+if s == "replace":
     old = get("v0.4.2"); put(old); clean(); dbl(APP); state("舊版"); put(new); clean(); dbl(APP); state("開著時換新版")
     sh("pkill -f MacOS/baizigui; sleep 2"); dbl(APP); state("結束後再開")
-elif s == "block_then_xattr":
-    put(new); dbl(APP); state("被擋"); clean(); dbl(APP); state("對話框還在時解除"); click("Done"); dbl(APP); state("按完成後再開")
-elif s == "trash_button":
-    old = get("v0.4.2"); put(old); clean(); dbl(APP); put(new); dbl(APP); state("被擋"); click("Move to Trash"); state("丟垃圾桶後"); sh("ls -la /Applications | grep 百; ls -la ~/.Trash"); go(); state("再按開啟")
+elif s == "block_done_xattr":
+    put(new); dbl(APP); state("被擋"); click("Done"); clean(); dbl(APP); state("按完成並解除後再開"); dbl(APP); state("再開一次")
+elif s == "block_trash":
+    put(new); dbl(APP); state("被擋"); click("Move to Trash"); state("丟垃圾桶後"); sh("ls /Applications | grep 百; ls ~/.Trash"); put(new); clean(); dbl(APP); state("重放一份再開")
 elif s == "gone":
-    put(new); clean(); reveal(APP); sh(f"kill -STOP $(pgrep -x fseventsd); mv '{APP}' /tmp/moved.app"); go(); state("Finder 還沒發現 App 不見了")
-    sh("mv /tmp/moved.app '%s'" % APP); clean()
-    sh(f"defaults write com.apple.dock persistent-apps -array-add '<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>{APP}</string><key>_CFURLStringType</key><integer>0</integer></dict></dict></dict>'; killall Dock; sleep 4; rm -rf '{APP}'")
-    osa('tell application "System Events" to tell process "Dock" to click UI element "百子櫃" of list 1'); time.sleep(5); state("Dock 指向刪掉的 App")
-sh("log show --last 3m --style compact --predicate 'process == \"CoreServicesUIAgent\" OR process == \"Finder\" OR process == \"lsd\"' | grep -E -- '-43|fnf|-10[68][0-9][0-9]|baizigui' | cut -c1-300 | tail -25", 60)
+    put(new); clean(); osa('tell application "Finder"', "activate", "reveal (POSIX file \"" + APP + "\" as alias)", "end tell"); time.sleep(2)
+    subprocess.Popen(f"sleep 0.6; mv '{APP}' /tmp/moved.app", shell=True)
+    osa('tell application "Finder" to activate', "delay 0.5", 'tell application "System Events" to key code 125 using command down'); settle(); state("開啟的瞬間不見"); 
+elif s == "dock":
+    put(new); clean()
+    sh(f"defaults write com.apple.dock persistent-apps -array-add '<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>{APP}</string><key>_CFURLStringType</key><integer>0</integer></dict></dict></dict>'; killall Dock; sleep 5")
+    sh("""osascript -e 'tell application "System Events" to tell process "Dock" to get name of every UI element of every UI element' | tr ',' '\n' | grep 百""")
+    def dock(): osa('tell application "System Events" to tell process "Dock" to click (first UI element of UI element 1 whose name contains "百子櫃")'); settle()
+    dock(); state("Dock正常"); sh("pkill -f MacOS/baizigui; sleep 2"); sh(f"rm -rf '{APP}'"); dock(); state("Dock指向刪掉的App")
+    put(new); clean(); dock(); state("Dock放回新版")
+sh("log show --last 4m --style compact --predicate 'process == \"CoreServicesUIAgent\" OR process == \"Finder\" OR process == \"Dock\" OR process == \"lsd\"' | grep -E -- 'Code=-43|error -43|-43[^0-9A-F-]|fnfErr' | cut -c1-400 | tail -12", 60)

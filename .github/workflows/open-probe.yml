@@ -9,10 +9,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-26-intel]
-        s: [fresh, replace, block_then_xattr, trash_button, gone]
-        include: [{ os: macos-26, s: fresh }, { os: macos-26, s: block_then_xattr }]
+        s: [replace, block_done_xattr, block_trash, gone, dock]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
+    timeout-minutes: 10
     env: { GH_TOKEN: "${{ github.token }}" }
     steps:
       - uses: actions/checkout@v4
