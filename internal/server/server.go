@@ -19,6 +19,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -74,6 +75,9 @@ const patience = 2 * time.Second
 type progress struct {
 	phase string
 	read  func() (done, total int64)
+	flow  flow
+	job   string      // 畫面自己取的編號，兩個分頁才不會看到對方的進度
+	done  atomic.Bool // 做完了，留著讓畫面讀最後一次
 }
 
 // New 建立伺服器。
@@ -109,6 +113,7 @@ func (s *Server) routes() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.HandleFunc("GET /app.js", s.asset("app.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /flow.js", s.asset("flow.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /app.css", s.asset("app.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) { reply(w, map[string]bool{"ok": true}) })
 	mux.HandleFunc("POST /api/launch", s.launch)
@@ -151,7 +156,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// 畫面本身沒有任何個人資料，不用通行碼；資料都在 /api/ 後面。
 	switch r.URL.Path {
-	case "/", "/app.js", "/app.css", "/api/enter":
+	case "/", "/app.js", "/flow.js", "/app.css", "/api/enter":
 		s.mux.ServeHTTP(w, r)
 		return
 	}
@@ -341,34 +346,43 @@ func (s *Server) publicConfig() map[string]any {
 		}
 		profiles[n] = map[string]any{"baseURL": base, "model": model, "hasKey": p.Key != ""}
 	}
-	return map[string]any{"useAI": s.cfg.UseAI, "provider": s.cfg.Provider, "preference": s.cfg.Preference, "profiles": profiles}
+	return map[string]any{"useAI": s.cfg.UseAI, "still": s.cfg.Still, "provider": s.cfg.Provider, "preference": s.cfg.Preference, "profiles": profiles}
 }
 
 // begin 開始一件重工作。剛按取消時，上一件可能還在收尾，所以先等一下再說不行。
-func (s *Server) begin(w http.ResponseWriter, p *progress) bool {
+func (s *Server) begin(w http.ResponseWriter, r *http.Request, p *progress) bool {
 	for end := time.Now().Add(patience); !s.heavy.TryLock(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			fail(w, http.StatusConflict, "上一件工作還沒做完")
 			return false
 		}
 	}
+	p.job = r.Header.Get("X-Baizi-Job")
 	s.prog.Store(p)
 	return true
 }
 
 func (s *Server) end() {
-	s.prog.Store(nil)
+	if p := s.prog.Load(); p != nil {
+		p.done.Store(true)
+	}
 	s.heavy.Unlock()
 }
 
 func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 	p := s.prog.Load()
-	if p == nil {
+	if p == nil || p.job != r.URL.Query().Get("job") {
 		reply(w, map[string]any{"phase": ""})
 		return
 	}
+	done := p.done.Load() // 先看做完了沒，再讀內容，才不會漏掉最後幾筆
 	a, b := p.read()
-	reply(w, map[string]any{"phase": p.phase, "a": a, "b": b})
+	after, _ := strconv.Atoi(r.URL.Query().Get("after"))
+	kinds, events := p.flow.since(after)
+	reply(w, map[string]any{"phase": p.phase, "a": a, "b": b, "kinds": kinds, "flow": events, "done": done})
+	if done {
+		s.prog.CompareAndSwap(p, nil) // 最後一次也讀完了，放掉
+	}
 }
 
 // resolve 把使用者給的路徑變成真正的絕對路徑。
@@ -408,7 +422,7 @@ func (s *Server) scan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pr := &scan.Progress{}
-	if !s.begin(w, &progress{"scan", func() (int64, int64) { return pr.Files.Load(), pr.Bytes.Load() }}) {
+	if !s.begin(w, r, &progress{phase: "scan", read: func() (int64, int64) { return pr.Files.Load(), pr.Bytes.Load() }}) {
 		return
 	}
 	defer s.end()
@@ -542,7 +556,8 @@ func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var done, total atomic.Int64
-	if !s.begin(w, &progress{"plan", func() (int64, int64) { return done.Load(), total.Load() }}) {
+	pg := &progress{phase: "plan", read: func() (int64, int64) { return done.Load(), total.Load() }}
+	if !s.begin(w, r, pg) {
 		return
 	}
 	defer s.end()
@@ -552,6 +567,8 @@ func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"plan": p}
+	pg.flow.pileItems(p.Items)
+	told := 0 // 已經告訴畫面的檔案數
 	if in.UseAI && len(p.Items) > 0 {
 		pref := strings.TrimSpace(in.Preference)
 		if rs := []rune(pref); len(rs) > 1000 {
@@ -565,7 +582,12 @@ func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 		pr, err := ai.New(name, prof)
 		var u ai.Usage
 		if err == nil {
-			u, err = ai.Refine(r.Context(), pr, p, pref, func(a, b int) { done.Store(int64(a)); total.Store(int64(b)) })
+			u, err = ai.Refine(r.Context(), pr, p, pref, func(a, b int) {
+				done.Store(int64(a))
+				total.Store(int64(b))
+				pg.flow.addItems(p.Items[told:a])
+				told = a
+			})
 		}
 		if r.Context().Err() != nil {
 			fail(w, http.StatusBadRequest, "已取消")
@@ -576,6 +598,7 @@ func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 			out["aiError"] = explain(err)
 		}
 	}
+	pg.flow.addItems(p.Items[told:])
 	s.keep(p)
 	reply(w, out)
 }
@@ -590,7 +613,8 @@ func (s *Server) makeClean(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pr := &plan.Progress{}
-	if !s.begin(w, &progress{"clean", func() (int64, int64) { return pr.Files.Load(), pr.Bytes.Load() }}) {
+	pg := &progress{phase: "clean", read: func() (int64, int64) { return pr.Files.Load(), pr.Bytes.Load() }}
+	if !s.begin(w, r, pg) {
 		return
 	}
 	defer s.end()
@@ -599,6 +623,8 @@ func (s *Server) makeClean(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, explain(err))
 		return
 	}
+	pg.flow.pileItems(p.Items)
+	pg.flow.addItems(p.Items)
 	s.keep(p)
 	debug.FreeOSMemory()
 	reply(w, map[string]any{"plan": p})
@@ -612,7 +638,8 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &in) {
 		return
 	}
-	if !s.begin(w, &progress{"apply", func() (int64, int64) { return 0, 0 }}) {
+	pg := &progress{phase: "apply", read: func() (int64, int64) { return 0, 0 }}
+	if !s.begin(w, r, pg) {
 		return
 	}
 	defer s.end()
@@ -627,7 +654,8 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden, why)
 		return
 	}
-	res, err := s.mov.Apply(p, in.Moves)
+	pg.flow.pile(pileOf(p, in.Moves))
+	res, err := s.mov.ApplyWatch(p, in.Moves, pg.flow.moved)
 	if res != nil {
 		s.mu.Lock()
 		delete(s.plans, in.Plan) // 同一份提案不能套用兩次
@@ -649,11 +677,12 @@ func (s *Server) undo(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &in) {
 		return
 	}
-	if !s.begin(w, &progress{"undo", func() (int64, int64) { return 0, 0 }}) {
+	pg := &progress{phase: "undo", read: func() (int64, int64) { return 0, 0 }}
+	if !s.begin(w, r, pg) {
 		return
 	}
 	defer s.end()
-	res, err := s.mov.Undo(in.Batch)
+	res, err := s.mov.UndoWatch(in.Batch, pg.flow.moved)
 	if err != nil {
 		fail(w, http.StatusBadRequest, explain(err))
 		return
@@ -739,6 +768,7 @@ func (s *Server) reveal(w http.ResponseWriter, r *http.Request) {
 
 type settingsIn struct {
 	UseAI    bool
+	Still    bool
 	Provider string
 	BaseURL  string
 	Model    string
@@ -781,7 +811,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.cfg.UseAI, s.cfg.Provider = in.UseAI, in.Provider
+	s.cfg.UseAI, s.cfg.Still, s.cfg.Provider = in.UseAI, in.Still, in.Provider
 	s.cfg.Profiles[in.Provider] = p
 	if err := saveConfig(filepath.Join(s.opt.DataDir, "config.json"), s.cfg); err != nil {
 		fail(w, http.StatusInternalServerError, "設定存不起來："+err.Error())

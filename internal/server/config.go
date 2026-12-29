@@ -13,6 +13,7 @@ import (
 // Config 是使用者的設定。金鑰只存在本機，檔案權限 0600，不會回傳給畫面。
 type Config struct {
 	UseAI      bool                  `json:"useAI"`
+	Still      bool                  `json:"still"` // 不播放檔案流動的動畫
 	Provider   string                `json:"provider"`
 	Profiles   map[string]ai.Profile `json:"profiles"`
 	Preference string                `json:"preference"`

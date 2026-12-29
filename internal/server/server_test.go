@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -149,7 +151,7 @@ func Test入場券只能用一次(t *testing.T) {
 func Test只有畫面檔案不用通行碼(t *testing.T) {
 	s, _ := start(t)
 	no := func(r *http.Request) { r.Header.Del("X-Baizi-Token") }
-	for _, p := range []string{"/", "/app.js", "/app.css"} {
+	for _, p := range []string{"/", "/app.js", "/flow.js", "/app.css"} {
 		w := call(s, "GET", p, nil, no)
 		if w.Code != 200 || strings.Contains(w.Body.String(), "tok\"") || strings.Contains(w.Body.String(), s.opt.Home) {
 			t.Errorf("%s：%d", p, w.Code)
@@ -392,5 +394,127 @@ func Test縮圖(t *testing.T) {
 	}
 	if got, err := quickLook(context.Background(), tool, "x"); err != nil || string(got) != "PNG" {
 		t.Errorf("%s %v", got, err)
+	}
+}
+
+// watch 讀一次進度，回傳每個檔案去了哪一格。
+func watch(t *testing.T, s *Server, job string, after int) (map[string]any, map[string]string) {
+	t.Helper()
+	m := decode(t, call(s, "GET", fmt.Sprintf("/api/progress?job=%s&after=%d", job, after), nil, nil))
+	got := map[string]string{}
+	if f, ok := m["flow"].([]any); ok {
+		for _, x := range f {
+			e := x.(map[string]any)
+			got[e["n"].(string)] = e["d"].(string)
+		}
+	}
+	return m, got
+}
+
+func Test畫面知道每個檔案去了哪(t *testing.T) {
+	s, home := start(t)
+	d := filepath.Join(home, "Downloads")
+	for _, n := range []string{"a.txt", "b.txt", "c.txt", "照片 1.png", "照片 2.png"} {
+		put(t, filepath.Join(d, n), n)
+	}
+	as := func(job string) func(*http.Request) {
+		return func(r *http.Request) { r.Header.Set("X-Baizi-Job", job) }
+	}
+	p := decode(t, call(s, "POST", "/api/plan", map[string]any{"path": d}, as("j1")))["plan"].(map[string]any)
+	if m, got := watch(t, s, "別人", 0); m["phase"] != "" || len(got) != 0 {
+		t.Errorf("別的分頁看到了不屬於它的進度：%v", m)
+	}
+	want := map[string]string{}
+	var moves []map[string]any
+	for _, x := range p["items"].([]any) {
+		it := x.(map[string]any)
+		want[it["name"].(string)] = it["drawer"].(string)
+		moves = append(moves, map[string]any{"id": it["id"], "drawer": it["drawer"]})
+	}
+	m, got := watch(t, s, "j1", 0)
+	if m["done"] != true || !reflect.DeepEqual(got, want) || m["kinds"].(map[string]any)["image"] != 2.0 {
+		t.Errorf("提案：%v，應該是 %v", m, want)
+	}
+	if m, _ := watch(t, s, "j1", 0); m["phase"] != "" {
+		t.Error("讀完最後一次應該放掉")
+	}
+
+	// 只回報真的搬了的檔案
+	if err := os.Remove(filepath.Join(d, "b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	delete(want, "b.txt")
+	r := decode(t, call(s, "POST", "/api/apply", map[string]any{"plan": p["id"], "moves": moves}, as("j2")))
+	if _, got := watch(t, s, "j2", 0); r["moved"] != 4.0 || !reflect.DeepEqual(got, want) {
+		t.Errorf("套用：%v，應該是 %v", got, want)
+	}
+	call(s, "POST", "/api/undo", map[string]any{"batch": r["batch"]}, as("j3"))
+	if _, got := watch(t, s, "j3", 1); len(got) != 3 {
+		t.Errorf("只該拿到第 1 筆之後的：%v", got)
+	}
+	call(s, "POST", "/api/undo", map[string]any{"batch": r["batch"]}, as("j4"))
+	if _, got := watch(t, s, "j4", 0); len(got) != 0 {
+		t.Errorf("沒有搬動就不該有動畫：%v", got)
+	}
+	for _, q := range []string{"-5", "99999999999999999999", "x", "999"} {
+		if w := call(s, "GET", "/api/progress?job=&after="+q, nil, nil); w.Code != 200 {
+			t.Errorf("after=%s：%d", q, w.Code)
+		}
+	}
+}
+
+func TestAI分到哪畫面就看到哪(t *testing.T) {
+	s, home := start(t)
+	d := filepath.Join(home, "d")
+	for i := range 200 {
+		put(t, filepath.Join(d, fmt.Sprintf("檔案 %03d.txt", i)), fmt.Sprint(i))
+	}
+	calls := 0
+	hold := make(chan bool)
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls++; calls == 2 {
+			<-hold // 第二批還沒回來
+		}
+		var b struct{ Messages []struct{ Content string } }
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		var q struct{ Files []struct{ ID int } }
+		_ = json.Unmarshal([]byte(b.Messages[1].Content), &q)
+		ids := []int{}
+		for _, f := range q.Files {
+			ids = append(ids, f.ID)
+		}
+		a, _ := json.Marshal(map[string]any{"drawers": []any{map[string]any{"name": "專案", "why": "同一類", "ids": ids}}, "stay": []int{}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": string(a)}}}})
+	}))
+	defer fake.Close()
+	s.cfg.Provider = ai.Custom
+	s.cfg.Profiles[ai.Custom] = ai.Profile{BaseURL: fake.URL + "/v1", Model: "m"}
+	over := make(chan bool)
+	go func() {
+		defer close(over)
+		call(s, "POST", "/api/plan", map[string]any{"path": d, "useAI": true}, func(r *http.Request) { r.Header.Set("X-Baizi-Job", "j") })
+	}()
+	seen := 0
+	for end := time.Now().Add(5 * time.Second); seen == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		m, got := watch(t, s, "j", 0)
+		if seen = len(got); seen > 0 && (m["done"] == true || got["檔案 000.txt"] != "專案") {
+			t.Errorf("第一批：%v", m)
+		}
+	}
+	close(hold)
+	<-over
+	if seen == 0 || seen >= 200 {
+		t.Errorf("第一批判斷完就該看得到，而且只有第一批：%d", seen)
+	}
+	if _, got := watch(t, s, "j", seen); len(got) != 200-seen {
+		t.Errorf("後面還有 %d 個，應該是 %d", len(got), 200-seen)
+	}
+}
+
+func Test記住要不要播動畫(t *testing.T) {
+	s, _ := start(t)
+	call(s, "POST", "/api/settings", map[string]any{"provider": "openai", "still": true}, nil)
+	if !loadConfig(filepath.Join(s.opt.DataDir, "config.json")).Still || s.publicConfig()["still"] != true {
+		t.Error("沒記住不播動畫")
 	}
 }
