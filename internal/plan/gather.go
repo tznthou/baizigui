@@ -50,7 +50,7 @@ type node struct {
 
 func (n *node) seen() bool { return n.files > 0 || n.lock != "" }
 
-// Folders 列出 root 底下可以挑的資料夾。more 是列不下的資料夾數。
+// Folders 列出 root 底下可以挑的資料夾。more 是列不下、畫面要提醒的資料夾數。
 func Folders(ctx context.Context, root, home string, prog *Progress) (rows []Folder, more int, err error) {
 	if prog == nil {
 		prog = &Progress{}
@@ -92,12 +92,16 @@ func Folders(ctx context.Context, root, home string, prog *Progress) (rows []Fol
 		return nil, 0, err
 	}
 	top.add()
+	total := 0
 	for depth := treeDepth; depth > 0; depth-- {
-		if rows = top.list(nil, 0, depth); len(rows) <= treeRows {
-			return rows, 0, nil
+		rows = top.list(nil, 0, depth)
+		total = max(total, len(rows))
+		if len(rows) <= treeRows {
+			break
 		}
 	}
-	return rows[:treeRows], len(rows) - treeRows, nil
+	rows = rows[:min(len(rows), treeRows)]
+	return rows, total - len(rows), nil
 }
 
 // add 把底下的數量加總上來。

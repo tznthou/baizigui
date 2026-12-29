@@ -70,13 +70,13 @@ func TestFolders太多時少列幾層(t *testing.T) {
 		}
 	}
 	rows, more, err := Folders(context.Background(), d, "", nil)
-	if err != nil || more != 0 || len(rows) != treeRows/10+1 || rows[0].Files != 10 {
+	if err != nil || more != (treeRows/10+1)*10 || len(rows) != treeRows/10+1 || rows[0].Files != 10 {
 		t.Fatalf("%d 列，還有 %d，%v", len(rows), more, err)
 	}
 	for i := range treeRows + 2 {
 		put(t, filepath.Join(d, fmt.Sprintf("x%03d/a.txt", i)), "x")
 	}
-	if rows, more, err = Folders(context.Background(), d, "", nil); err != nil || len(rows) != treeRows || more != treeRows/10+1+2 {
+	if rows, more, err = Folders(context.Background(), d, "", nil); err != nil || len(rows) != treeRows || more != (treeRows/10+1)*11+2 {
 		t.Fatalf("%d 列，還有 %d，%v", len(rows), more, err)
 	}
 }
