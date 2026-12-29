@@ -1,0 +1,21 @@
+name: pick-probe
+on:
+  push:
+    branches: [claude/project-thread-ktegob]
+permissions: { contents: read }
+jobs:
+  win:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults: { run: { shell: bash } }
+    env: { PYTHONUTF8: "1" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: |
+          go build -o "$RUNNER_TEMP/new.exe" .
+          git worktree add -q "$RUNNER_TEMP/old" origin/main && (cd "$RUNNER_TEMP/old" && go build -o "$RUNNER_TEMP/old.exe" .)
+          mkdir -p shots
+          for i in 1 2 3; do for v in old new; do echo "== $v $i"; python build/pick-windows.py "$RUNNER_TEMP/$v.exe" shots || true; done; done
