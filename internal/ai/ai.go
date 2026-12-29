@@ -26,6 +26,9 @@ const (
 	Custom    = "custom"
 )
 
+// Titles 是畫面上的名稱。
+var Titles = map[string]string{Anthropic: "Claude", OpenAI: "OpenAI", Gemini: "Gemini", DeepSeek: "DeepSeek", Ollama: "Ollama", Custom: "自訂服務"}
+
 // Names 是所有支援的 provider，依畫面上的順序。
 var Names = []string{Anthropic, OpenAI, Gemini, DeepSeek, Ollama, Custom}
 

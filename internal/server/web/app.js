@@ -340,6 +340,7 @@ $('do-plan').onclick = () => makePlan('sort');
 $('do-clean').onclick = () => makePlan('clean');
 $('plan-back').onclick = () => show('map');
 
+const tray = { plan: null, name: '', shown: 0 };
 function groups() {
   const m = new Map();
   for (const it of st.plan.items) {
@@ -374,6 +375,8 @@ function holdFocus() {
 
 function drawPlan() {
   late = null;
+  // 名稱打錯還沒改就去做別的，重畫後會換回原本的，要講清楚
+  const wrong = tray.plan === st.plan && $('tray').querySelector('[aria-invalid]');
   const back = holdFocus();
   const gs = groups(), clean = st.plan.kind === 'clean';
   if (!gs.some((g) => g.name === st.open)) st.open = gs[0].name;
@@ -400,6 +403,7 @@ function drawPlan() {
   $('apply').textContent = clean ? '移到待清理' : n ? `收進 ${num(n)} 個抽屜` : named ? '改檔名' : '收進抽屜';
   $('apply').disabled = !moving.length && !named;
   back()?.focus({ preventScroll: true });
+  if (wrong) toast(`「${wrong.value.trim()}」不能用，先沿用原本的名稱。${wrong.dataset.why}。`);
 }
 function dragIds(e) { return e.dataTransfer.getData('text/plain').split(',').map(Number).filter(Boolean); }
 function moveTo(ids, drawer) {
@@ -510,7 +514,6 @@ const thumbs = {
 };
 
 const PAGE = 120;
-const tray = { plan: null, name: '', shown: 0 };
 function drawTray(g) {
   // 還是同一格的話，清單要停在原來的位置，已經載好的縮圖也接著用
   const old = document.querySelector('.files'), same = !!old && tray.plan === st.plan && tray.name === g.name;

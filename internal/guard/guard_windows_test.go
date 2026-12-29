@@ -2,6 +2,7 @@ package guard
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -39,5 +40,24 @@ func TestReason程式(t *testing.T) {
 	}
 	if why := Reason(filepath.Join(home, "Downloads"), home); why != "" {
 		t.Error(why)
+	}
+}
+
+// 隨身碟最上層散著 DLL，不代表整顆都是一套程式。
+func Test磁碟最上層不當成程式(t *testing.T) {
+	d := t.TempDir()
+	if err := os.WriteFile(filepath.Join(d, "a.dll"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const drive = "Y:"
+	if out, err := exec.Command("subst", drive, d).CombinedOutput(); err != nil {
+		t.Skipf("做不出測試用的磁碟：%v %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("subst", drive, "/D").Run() })
+	if _, err := os.Lstat(drive + `\a.dll`); err != nil {
+		t.Fatal(err)
+	}
+	if IsProgram(drive + `\`) {
+		t.Error("整顆磁碟被當成程式")
 	}
 }

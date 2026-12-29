@@ -172,13 +172,15 @@ func walkFiles(ctx context.Context, root, home string, fn func(rel string, fi os
 	})
 }
 
+var statOf = fsx.StatOf // 測試用來模擬問不到檔案編號的磁碟
+
 // uniqueInodes 去掉硬連結：它們共用空間，移走也省不到。
 func uniqueInodes(root string, in []found) []found {
 	type key struct{ d, i uint64 }
 	seen := map[key]bool{}
 	out := in[:0]
 	for _, x := range in {
-		st := fsx.StatOf(filepath.Join(root, x.rel), x.fi)
+		st := statOf(filepath.Join(root, x.rel), x.fi)
 		k := key{st.Dev, st.Ino}
 		if st.Ino != 0 && seen[k] {
 			continue

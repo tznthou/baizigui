@@ -118,3 +118,21 @@ func Test最近看過的留著(t *testing.T) {
 		t.Errorf("記住 %d 份", len(s.shots))
 	}
 }
+
+// 套件內部和沒權限的資料夾，記住的結果裡沒有內容。不能當成空資料夾拿來顯示。
+func Test沒有內容的不拿來顯示(t *testing.T) {
+	s, home := start(t)
+	put(t, filepath.Join(home, "甲/X.app/Contents/bin"), "1")
+	call(s, "POST", "/api/scan", map[string]string{"path": filepath.Join(home, "甲")}, nil)
+	at := url.QueryEscape(filepath.Join(home, "甲/X.app"))
+	if m := decode(t, call(s, "GET", "/api/map?cached=1&path="+at, nil, nil)); m["tiles"] != nil {
+		t.Errorf("套件：%v", m)
+	}
+	if m := decode(t, call(s, "GET", "/api/map?path="+at, nil, nil)); len(m["tiles"].([]any)) != 1 {
+		t.Errorf("走進套件要看得到內容：%v", m)
+	}
+	s.remember(home, (&scan.Dir{Name: "x", Dirs: []*scan.Dir{{Name: "鎖住", Denied: true}}}).Pack())
+	if d, _, known := s.recall(filepath.Join(home, "鎖住")); d != nil || !known {
+		t.Errorf("沒權限的：%+v %v", d, known)
+	}
+}

@@ -40,9 +40,13 @@ func TestRun(t *testing.T) {
 	if err := os.Symlink(d, filepath.Join(d, "sub/loop")); err != nil {
 		t.Fatal(err)
 	}
-	r, err := Run(context.Background(), d, nil)
+	pr := &Progress{}
+	r, err := Run(context.Background(), d, pr)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if pr.Files.Load() != 6 || pr.Bytes.Load() != r.Size {
+		t.Errorf("進度 = %d 個 %d", pr.Files.Load(), pr.Bytes.Load())
 	}
 	if r.Files != 6 {
 		t.Errorf("檔案數 = %d", r.Files)
@@ -314,5 +318,93 @@ func Test壓起來的旗標和長度(t *testing.T) {
 	}
 	if cap(p.b) != len(p.b) {
 		t.Errorf("多占了 %d", cap(p.b)-len(p.b))
+	}
+}
+
+// 資料夾是同時讀的，但硬連結算在誰頭上不能看誰先讀到，不然檔案沒變，每次掃出來的大小都不一樣。
+func Test硬連結每次都算在同一個頭上(t *testing.T) {
+	d := t.TempDir()
+	const n, shared = 12, topFiles + 20
+	for i := range n {
+		for j := range shared {
+			p := filepath.Join(d, fmt.Sprintf("專案%02d/庫/共用%02d.zip", i, j))
+			if i == 0 {
+				put(t, p, 8192*(j+1))
+				continue
+			}
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Link(filepath.Join(d, fmt.Sprintf("專案00/庫/共用%02d.zip", j)), p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		put(t, filepath.Join(d, fmt.Sprintf("專案%02d/自己.txt", i)), 100)
+	}
+	fi, err := os.Lstat(filepath.Join(d, "專案00/庫/共用00.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fsx.Usage("", fi).Nlink == 1 {
+		t.Skip("這個系統為了速度不查硬連結")
+	}
+	pr := &Progress{}
+	first, err := Run(context.Background(), d, pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.Files.Load() != first.Files || pr.Bytes.Load() != first.Size {
+		t.Errorf("進度 %d 個 %d，結果 %d 個 %d", pr.Files.Load(), pr.Bytes.Load(), first.Files, first.Size)
+	}
+	if first.Dirs[0].Name != "專案00" || first.Dirs[1].Size >= first.Dirs[0].Size/100 || first.Kinds[kind.Archive] < first.Size*9/10 {
+		t.Errorf("共用的空間應該都算在路徑最前面的那個：%+v %+v", first.Dirs[0], first.Dirs[1])
+	}
+	for range 20 {
+		r, err := Run(context.Background(), d, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(r, first) {
+			t.Fatal("檔案沒變，掃出來卻不一樣")
+		}
+	}
+
+	// 直屬的硬連結也要排在該在的位置，沒列出來的數量要對
+	r, err := Run(context.Background(), filepath.Join(d, "專案05/庫"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := r.Rest
+	for i, f := range r.Top {
+		sum += f.Size
+		if want := fmt.Sprintf("共用%02d.zip", shared-1-i); f.Name != want {
+			t.Fatalf("第 %d 個是 %s，應該是 %s", i, f.Name, want)
+		}
+	}
+	if len(r.Top) != topFiles || r.RestN != shared-topFiles || sum != r.Size {
+		t.Errorf("列出 %d 個、其餘 %d 個，加起來 %d，總共 %d", len(r.Top), r.RestN, sum, r.Size)
+	}
+}
+
+func Test別顆磁碟不走進去(t *testing.T) {
+	d := t.TempDir()
+	put(t, filepath.Join(d, "a"), 1)
+	fi, err := os.Stat(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for add, want := range map[uint64]bool{0: true, 1: false} {
+		w := &walker{ctx: context.Background(), dev: fsx.Usage(d, fi).Dev + add, links: map[uint64]link{}, prog: &Progress{}, run: make(chan struct{}, 1)}
+		w.run <- struct{}{}
+		if got := w.walk(d, "x", 0, nil) != nil; got != want {
+			t.Errorf("磁碟編號差 %d：走進去=%v", add, got)
+		}
+	}
+}
+
+func Test讀不到的資料夾有標示(t *testing.T) {
+	w := &walker{ctx: context.Background(), links: map[uint64]link{}, prog: &Progress{}, run: make(chan struct{}, 1)}
+	if d := w.walk(filepath.Join(t.TempDir(), "沒有"), "沒有", 0, nil); d == nil || !d.Denied {
+		t.Errorf("%+v", d)
 	}
 }

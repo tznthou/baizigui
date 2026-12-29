@@ -404,13 +404,15 @@ func (m *Mover) create() (string, *os.File, error) {
 	return "", nil, errors.New("紀錄檔名稱用完了")
 }
 
+var statOf = fsx.StatOf // 測試用來模擬問不到檔案編號的磁碟
+
 // is 認出檔案是不是當時記下的那一個。外接磁碟重新掛載後 Dev 可能會變，所以大小相同也算。
 func (o *op) is(path string) (os.FileInfo, bool) {
 	fi, err := os.Lstat(path)
 	if err != nil {
 		return nil, false
 	}
-	st := fsx.StatOf(path, fi)
+	st := statOf(path, fi)
 	return fi, fsx.Regular(path, fi) && st.Ino != 0 && st.Ino == o.try.Ino && (st.Dev == o.try.Dev || fi.Size() == o.try.Size)
 }
 

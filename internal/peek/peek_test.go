@@ -168,6 +168,26 @@ func Test提案後被換掉就不看(t *testing.T) {
 	}
 }
 
+// 檢查完到打開之間被換掉的，不能拿去給模型看。
+func Test打開的不是原本那個就不看(t *testing.T) {
+	d := t.TempDir()
+	path := filepath.Join(d, "a.txt")
+	_ = os.WriteFile(path, []byte("原本"), 0o600)
+	p, err := plan.Sort(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, _, err := open(path, p.Items[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	_ = os.WriteFile(path, []byte("換成別的內容"), 0o600)
+	if f, _, err := open(path, p.Items[0]); !errors.Is(err, ErrNothing) || f != nil {
+		t.Errorf("%v", err)
+	}
+}
+
 func Test只在雲端的檔案不碰(t *testing.T) {
 	d := t.TempDir()
 	path := filepath.Join(d, "a.jpg")
