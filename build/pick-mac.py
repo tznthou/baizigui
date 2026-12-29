@@ -107,7 +107,7 @@ try:
     a.c.sock.shutdown(2)
     check(wait(lambda: not asking(), 6), "畫面關掉，視窗跟著關")
     a = Ask("")
-    check(wait(asking), "再開一次")
+    check(wait(asking), "關掉後馬上再開", a.got or "")
     q = http.client.HTTPConnection("127.0.0.1", run["port"], timeout=10)
     q.request("POST", "/api/quit", "{}", {"X-Baizi-Token": run["token"], "Content-Type": "application/json"})
     q.getresponse().read()
