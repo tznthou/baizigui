@@ -2,7 +2,7 @@
 # 在 Mac 上打包：Apple 晶片與 Intel 通用，臨時簽章。產出 dist/百子櫃.app 和 dist/baizigui-mac.zip
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION="${VERSION:-0.3.0}"
+VERSION="${VERSION:-0.3.1}"
 APP="dist/百子櫃.app"
 rm -rf dist && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist/tmp/icon.iconset
 for arch in arm64 amd64; do
