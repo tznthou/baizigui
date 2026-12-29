@@ -31,6 +31,12 @@ def asking():
     return subprocess.run(["pgrep", "-f", "NSOpenPanel.openPanel"], capture_output=True, text=True).stdout.split()
 
 
+def shown():
+    """選擇視窗畫出來了沒。程式在跑不代表看得到，測試機忙的時候會差十幾秒。"""
+    pids = asking()
+    return [w for w in windows() if str(w[2]) in pids]
+
+
 def key(code):
     print("    ", subprocess.run(["osascript", "-e", f'tell application "System Events" to key code {code}'], capture_output=True, text=True, timeout=20).stderr.strip())
 
@@ -43,7 +49,7 @@ class Ask(threading.Thread):
     def __init__(self, path):
         super().__init__(daemon=True)
         self.path, self.got = path, None
-        self.c = http.client.HTTPConnection("127.0.0.1", run["port"], timeout=50)
+        self.c = http.client.HTTPConnection("127.0.0.1", run["port"], timeout=100)
         self.start()
 
     def run(self):
@@ -54,7 +60,17 @@ class Ask(threading.Thread):
             self.got = repr(e)
 
 
-def wait(f, s=15):
+def press(code, a):
+    """按到有回應為止。視窗剛畫出來時內容可能還沒載入，按鈕是灰的，人也會再按一次。"""
+    for n in range(1, 8):
+        key(code)
+        a.join(3)
+        if not a.is_alive():
+            return f"按了 {n} 次"
+    return "一直沒回應"
+
+
+def wait(f, s=60):
     end = time.time() + s
     while time.time() < end:
         if v := f():
@@ -65,26 +81,24 @@ def wait(f, s=15):
 
 try:
     subprocess.run(["open", "-a", "TextEdit", os.path.abspath("README.md")])  # 前面先擋一個別的程式
-    wait(lambda: any(w[0] == "TextEdit" for w in windows()))
+    wait(lambda: any(w[0] == "TextEdit" for w in windows()), 20)
     a = Ask(want)
     t = time.time()
-    w = wait(lambda: [x for x in windows() if str(x[2]) in asking()])
-    print("    ", windows())
+    w = wait(shown)
+    print("    ", windows(), "負載", os.getloadavg()[0])
     check(w, "視窗有跳出來", f"{time.time() - t:.1f} 秒")
     check(windows()[0][0] == (w[0][0] if w else None), "視窗在最前面，沒有被別的程式蓋住")
     time.sleep(1.5)
     subprocess.run(["screencapture", "-x", shots + "/pick-mac.png"])
-    key(36)
-    a.join(8)
-    check(a.got == {"path": want}, "按 Enter 選到目前的資料夾", a.got)
+    n = press(36, a)
+    check(a.got == {"path": want}, "按 Enter 選到目前的資料夾", f"{a.got} {n}")
     subprocess.run(["pkill", "-f", "NSOpenPanel.openPanel"])
     a.join(5)
 
     a = Ask("")
-    wait(asking); time.sleep(2.5)
-    key(53)
-    a.join(8)
-    check(a.got == {"path": ""}, "按 Esc 取消", a.got)
+    check(wait(shown), "取消前視窗有跳出來"); time.sleep(1.5)
+    n = press(53, a)
+    check(a.got == {"path": ""}, "按 Esc 取消", f"{a.got} {n}")
     subprocess.run(["pkill", "-f", "NSOpenPanel.openPanel"])
     a.join(5)
 
@@ -93,7 +107,7 @@ try:
     a.c.sock.shutdown(2)
     check(wait(lambda: not asking(), 6), "畫面關掉，視窗跟著關")
     a = Ask("")
-    check(wait(asking), "再開一次")
+    check(wait(asking), "關掉後馬上再開", a.got or "")
     q = http.client.HTTPConnection("127.0.0.1", run["port"], timeout=10)
     q.request("POST", "/api/quit", "{}", {"X-Baizi-Token": run["token"], "Content-Type": "application/json"})
     q.getresponse().read()

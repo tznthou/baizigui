@@ -96,6 +96,44 @@ func Test選擇視窗一次只開一個(t *testing.T) {
 	}
 }
 
+// 視窗消失後，開視窗的程式還要一下子才結束。重新整理後馬上再按，不能說視窗還開著。
+func Test畫面關掉後馬上再選(t *testing.T) {
+	s, home := start(t)
+	open := make(chan bool)
+	s.ask = func(ctx context.Context, _ string) (string, error) {
+		open <- true
+		<-ctx.Done()
+		time.Sleep(300 * time.Millisecond)
+		return "", ctx.Err()
+	}
+	ctx, leave := context.WithCancel(t.Context())
+	first := make(chan bool)
+	go func() {
+		call(s, "POST", "/api/pick", map[string]string{}, func(r *http.Request) { *r = *r.WithContext(ctx) })
+		close(first)
+	}()
+	<-open
+	leave()
+	next := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		next <- call(s, "POST", "/api/pick", map[string]string{"Path": home}, func(r *http.Request) { *r = *r.WithContext(t.Context()) })
+	}()
+	select {
+	case w := <-next:
+		t.Fatal("要等前一個收乾淨再開，不能拒絕", w.Code, w.Body)
+	case <-first:
+	}
+	// 第二個開著、畫面也還在，這時才要拒絕
+	select {
+	case <-open:
+	case <-time.After(5 * time.Second):
+		t.Fatal("前一個結束後要接著開")
+	}
+	if w := call(s, "POST", "/api/pick", map[string]string{}, nil); w.Code != http.StatusConflict {
+		t.Error("視窗還開著，要擋下來", w.Code, w.Body)
+	}
+}
+
 func Test資料夾名稱結尾有空白(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows 不准名稱用空白結尾")

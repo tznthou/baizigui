@@ -11,9 +11,9 @@ on:
         options: [all, windows, mac]
         default: all
       mac_runner:
-        description: 用哪種 Mac（Apple 晶片的機器常常排不到，15 分鐘後會被取消）
+        description: 用哪種 Mac（Apple 晶片的機器常常排不到，15 分鐘後會被取消；macos-26-intel 開不了視窗，不能用）
         type: choice
-        options: [macos-latest, macos-26-intel]
+        options: [macos-latest, macos-15-intel]
         default: macos-latest
       bench:
         description: 和哪幾版比速度和記憶體（例如 v0.3.2 v0.4.0，留空就不比）
@@ -127,15 +127,11 @@ jobs:
         run: BAIZI_CHECK="/usr:/System/Library/CoreServices:$(brew --prefix)" go test -count=1 -v -run "逐一查詢|壓起來" ./internal/scan
       - run: build/package.sh
       - run: build/smoke.sh
-      - name: 用 Finder 的方式打開 App
+      - name: 解開下載檔、取代上一版，再從 Finder 打開
+        env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ needs.version.outputs.tag }}" }
         run: |
-          open "dist/百子櫃.app"
-          F="$HOME/Library/Application Support/Baizigui/run.json"
-          for i in $(seq 1 40); do [ -f "$F" ] && break; sleep 0.5; done
-          test -f "$F"
-          PORT=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['port'])" "$F")
-          TOKEN=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['token'])" "$F")
-          curl -sSf -H "X-Baizi-Token: $TOKEN" "http://127.0.0.1:$PORT/api/state" | python3 -m json.tool --no-ensure-ascii | head -30
+          gh release download -p baizigui-mac.zip -D "$RUNNER_TEMP/old"
+          build/install-mac.sh dist/baizigui-mac.zip "${TAG#v}" "$RUNNER_TEMP/old/baizigui-mac.zip"
       - name: 用真的視窗選資料夾
         run: mkdir -p shots && python3 build/pick-mac.py "dist/百子櫃.app/Contents/MacOS/baizigui" shots
       - name: 用 Safari 的引擎走一遍完整流程
