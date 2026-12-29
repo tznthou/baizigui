@@ -65,7 +65,8 @@ type Server struct {
 	codes map[string]time.Time
 	seen  map[seenKey]ai.Seen // 看過的內容，只放記憶體，不寫進磁碟；拿著 heavy 才能用
 
-	picking sync.Mutex // 選擇視窗一次只開一個
+	picking sync.Mutex                   // 選擇視窗一次只開一個
+	picker  atomic.Pointer[http.Request] // 正在等選擇視窗的那個畫面
 	ask     func(ctx context.Context, start string) (string, error)
 	beat    time.Duration
 

@@ -57,7 +57,7 @@ def wait(f, s=15):
     while time.time() < end:
         if v := f():
             return v
-        time.sleep(0.2)
+        time.sleep(0.01)
     return f()
 
 
@@ -112,10 +112,14 @@ try:
 
     a = Ask("")
     check(wait(dialog), "取消後可以再開")
-    a.c.sock.shutdown(2)
-    check(wait(lambda: not dialog(), 6), "畫面關掉，視窗跟著關")
-    a = Ask("")
-    check(wait(dialog), "再開一次")
+    for n in range(1, 11):  # 視窗一消失就馬上再開，多試幾次才碰得到時間差
+        a.c.sock.shutdown(2)
+        gone = wait(lambda: not dialog(), 6)
+        a = Ask("")
+        if not (gone and wait(dialog)):
+            break
+    check(gone, "畫面關掉，視窗跟著關", f"第 {n} 次")
+    check(dialog(), "關掉後馬上再開", f"第 {n} 次 {a.got or ''}")
     q = http.client.HTTPConnection("127.0.0.1", run["port"], timeout=10)
     q.request("POST", "/api/quit", "{}", {"X-Baizi-Token": run["token"], "Content-Type": "application/json"})
     q.getresponse().read()

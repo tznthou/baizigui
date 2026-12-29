@@ -17,7 +17,7 @@ func (s *Server) pick(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &in) {
 		return
 	}
-	if !s.picking.TryLock() {
+	if !s.hold(r) {
 		fail(w, http.StatusConflict, "選擇資料夾的視窗已經開著了，先在那裡選好或取消")
 		return
 	}
@@ -43,6 +43,18 @@ func (s *Server) pick(w http.ResponseWriter, r *http.Request) {
 			_ = out.Flush()
 		}
 	}
+}
+
+// hold 占住選擇視窗，已經有畫面在用就回 false。畫面關掉後，視窗要一下子才會收乾淨，
+// 重新整理後馬上再按會碰上，這時等它結束就好，不能說視窗還開著。
+func (s *Server) hold(r *http.Request) bool {
+	for end := time.Now().Add(5 * time.Second); !s.picking.TryLock(); time.Sleep(20 * time.Millisecond) {
+		if by := s.picker.Load(); by == nil || by.Context().Err() == nil || r.Context().Err() != nil || time.Now().After(end) {
+			return false
+		}
+	}
+	s.picker.Store(r)
+	return true
 }
 
 func (s *Server) choose(r *http.Request, start string) map[string]string {
