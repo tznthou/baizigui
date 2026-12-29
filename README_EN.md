@@ -127,7 +127,7 @@ Keys are stored unencrypted under your own account:
 
 - Files with meaningless names go first, up to 300 per run. Tired of waiting? Press 夠了，用看過的來分 (enough, sort with what you have).
 - On a 4-core Linux machine without a GPU, a 2B model took about 35 seconds per image and 2 to 5 seconds per text file.
-- Very small models read well but sort poorly. With up to ten sample files, 2B either used one drawer for everything or one per file. 4B grouped them more sensibly.
+- Very small models read well but sort poorly. With up to ten sample files, 2B either used one drawer for everything or one per file. 4B, tried with sample summaries only, grouped them more sensibly.
 - Ollama's cloud models also answer on a local address. The app detects them and refuses.
 
 ## Why It Stays Small
@@ -192,7 +192,8 @@ This is a 0.x version. Here is what has actually been run, and what hasn't.
 | Windows: packaging, moving, undo, full walkthrough in Edge | Passed on GitHub's Windows Server machines |
 | Intel Macs, everyday Windows 10 and 11 PCs | Not tried yet |
 | Real OneDrive cloud files, Controlled folder access, the SmartScreen prompt | Not tried yet |
-| Real local models (Ollama 0.40 with Qwen3-VL 2B and 4B) | Passed on Linux: reading images and text, suggesting names, sorting |
+| Real local model (Ollama 0.40 with Qwen3-VL 2B) | Full flow ran on Linux: reading images and text, suggesting names, sorting. Reading was accurate, sorting was poor |
+| Qwen3-VL 4B (the suggested model) | Only its sorting was tried on Linux, with 10 sample summaries; it has not read any files yet |
 | Real cloud AI services | Not tried yet, only simulated ones |
 | Looking inside HEIC, scanned PDFs, Pages files, and PDFs made by various apps | Not tried with real files yet |
 
