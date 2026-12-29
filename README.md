@@ -32,7 +32,7 @@ xattr -dr com.apple.quarantine /Applications/百子櫃.app
 
 ## 接 AI
 
-在「設定」選服務並填 API 金鑰。支援 Anthropic、OpenAI、Google Gemini、Ollama，以及其他 OpenAI 相容服務。用 Ollama 的話，檔名也不會離開這台電腦，但模型本身會占不少記憶體。
+在「設定」選服務並填 API 金鑰。支援 Anthropic、OpenAI、Google Gemini、DeepSeek、Ollama，以及其他 OpenAI 相容服務。用 Ollama 的話，檔名也不會離開這台電腦，但模型本身會占不少記憶體。
 
 Anthropic 的登入方式：
 
@@ -41,6 +41,8 @@ ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.co
 ```
 
 預設型號是 `claude-opus-5-6`，可以在設定改成便宜的型號。這個型號要求 API 端保留資料 30 天。安全分類器誤擋時，會由 API 改派其他 Claude 模型回覆。
+
+DeepSeek 的預設型號是 `deepseek-flash`。檔名會送到 DeepSeek，[他們的隱私政策](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html)說資料存放在中國。
 
 金鑰存在 `~/Library/Application Support/Baizigui/config.json`，只有你的帳號能讀，但沒有加密。
 

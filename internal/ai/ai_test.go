@@ -278,9 +278,66 @@ func TestNew缺設定(t *testing.T) {
 	for _, c := range []struct {
 		n string
 		p Profile
-	}{{"", Profile{}}, {"x", Profile{}}, {OpenAI, Profile{Model: "m"}}, {Custom, Profile{Model: "m"}}} {
+	}{{"", Profile{}}, {"x", Profile{}}, {OpenAI, Profile{Model: "m"}}, {DeepSeek, Profile{}}, {Custom, Profile{Model: "m"}}} {
 		if _, err := New(c.n, c.p); err == nil {
 			t.Errorf("%q 應該失敗", c.n)
 		}
+	}
+}
+
+func TestDeepSeek(t *testing.T) {
+	var calls []map[string]any
+	reply := []string{`   `, good}
+	finish := "stop"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat/completions" || r.Header.Get("Authorization") != "Bearer k" {
+			w.WriteHeader(404)
+			return
+		}
+		var m map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		if f, _ := m["response_format"].(map[string]any); f["type"] != "json_object" {
+			w.WriteHeader(422) // 不支援 json_schema
+			return
+		}
+		text := reply[min(len(calls), len(reply)-1)]
+		calls = append(calls, m)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"content": text, "reasoning_content": "{亂想}"}, "finish_reason": finish}},
+			"usage":   map[string]any{"prompt_tokens": 7, "completion_tokens": 3},
+		})
+	}))
+	defer srv.Close()
+	pr, err := New(DeepSeek, Profile{BaseURL: srv.URL, Key: "k"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := items(1)
+	u, err := Refine(context.Background(), pr, p, "", nil)
+	if err != nil || p.Items[0].Drawer != "文件" {
+		t.Fatalf("%v %+v", err, p.Items[0])
+	}
+	if len(calls) != 2 || u != (Usage{14, 6}) {
+		t.Errorf("空白回覆應該重試一次，用量要加總：%d 次 %+v", len(calls), u)
+	}
+	if calls[0]["model"] != "deepseek-flash" || calls[0]["reasoning_effort"] != "low" {
+		t.Errorf("%v %v", calls[0]["model"], calls[0]["reasoning_effort"])
+	}
+	msgs, _ := json.Marshal(calls[0]["messages"])
+	if !strings.Contains(strings.ToLower(string(msgs)), "json") {
+		t.Error("DeepSeek 的 JSON 模式要求提示詞提到 json")
+	}
+	calls, reply = nil, []string{" "}
+	if _, err := Refine(context.Background(), pr, items(1), "", nil); err == nil || len(calls) != 2 {
+		t.Errorf("一直空白就要放棄：%d 次 %v", len(calls), err)
+	}
+	for f, want := range map[string]string{"content_filter": "拒絕", "insufficient_system_resource": "太忙", "length": "截斷"} {
+		calls, reply, finish = nil, []string{good}, f
+		if _, err := Refine(context.Background(), pr, items(1), "", nil); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s：%v", f, err)
+		}
+	}
+	if DefaultBase[DeepSeek] != "https://api.deepseek.com" {
+		t.Error(DefaultBase[DeepSeek])
 	}
 }

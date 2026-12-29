@@ -12,11 +12,12 @@ import (
 	"time"
 )
 
-// compat 接 OpenAI 相容的服務：OpenAI、Gemini 相容端點、Ollama、LM Studio 等。
+// compat 接 OpenAI 相容的服務：OpenAI、Gemini 相容端點、DeepSeek、Ollama、LM Studio 等。
 type compat struct {
 	p      Profile
 	client *http.Client
 	local  bool
+	deep   bool // DeepSeek：只支援 json_object，而且預設會長考
 }
 
 // Batch 是一次判斷的檔案數。
@@ -27,9 +28,9 @@ func (c *compat) Batch() int {
 	return chunk
 }
 
-func newCompat(p Profile, local bool) *compat {
+func newCompat(p Profile, name string) *compat {
 	p.BaseURL = strings.TrimRight(p.BaseURL, "/")
-	return &compat{p: p, local: local, client: &http.Client{
+	return &compat{p: p, local: name == Ollama || name == Custom, deep: name == DeepSeek, client: &http.Client{
 		Timeout: 5 * time.Minute, // 本機模型可能很慢
 		// 不跟著轉址走，金鑰只會送到使用者填的那個網址。
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -91,6 +92,25 @@ func (c *compat) Complete(ctx context.Context, system, user string, schema map[s
 			"json_schema": map[string]any{"name": "drawers", "strict": true, "schema": schema},
 		},
 	}
+	if c.deep {
+		body["response_format"] = map[string]any{"type": "json_object"}
+		body["reasoning_effort"] = "low" // 分類不需要長考
+	}
+	var used Usage
+	for try := 0; ; try++ {
+		text, u, err := c.ask(ctx, body)
+		used.In += u.In
+		used.Out += u.Out
+		// DeepSeek 的 JSON 模式寫壞時會回一串空白，官方建議重試。
+		if err == nil && c.deep && strings.TrimSpace(text) == "" && try == 0 {
+			continue
+		}
+		return text, used, err
+	}
+}
+
+// ask 送出一次要求，取出回覆的文字。
+func (c *compat) ask(ctx context.Context, body map[string]any) (string, Usage, error) {
 	var out struct {
 		Choices []struct {
 			Message struct {
@@ -115,8 +135,13 @@ func (c *compat) Complete(ctx context.Context, system, user string, schema map[s
 	if len(out.Choices) == 0 {
 		return "", u, errors.New("AI 沒有回覆內容")
 	}
-	if out.Choices[0].FinishReason == "length" {
+	switch out.Choices[0].FinishReason {
+	case "length":
 		return "", u, errors.New("AI 的回覆太長，被截斷了")
+	case "content_filter":
+		return "", u, errors.New("AI 拒絕判斷這批檔案")
+	case "insufficient_system_resource", "aborted":
+		return "", u, errors.New("AI 服務太忙，回覆到一半中斷了，請稍後再試")
 	}
 	return stripThink(out.Choices[0].Message.Content), u, nil
 }
