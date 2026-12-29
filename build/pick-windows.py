@@ -114,6 +114,12 @@ try:
     check(wait(dialog), "取消後可以再開")
     a.c.sock.shutdown(2)
     check(wait(lambda: not dialog(), 6), "畫面關掉，視窗跟著關")
+    a = Ask("")
+    check(wait(dialog), "再開一次")
+    q = http.client.HTTPConnection("127.0.0.1", run["port"], timeout=10)
+    q.request("POST", "/api/quit", "{}", {"X-Baizi-Token": run["token"], "Content-Type": "application/json"})
+    q.getresponse().read()
+    check(wait(lambda: not dialog() and not os.path.exists(os.path.join(work, "data", "run.json")), 8), "結束百子櫃時，視窗也跟著關")
 finally:
     note.kill()
     subprocess.run(["taskkill", "/f", "/pid", str(run["pid"])], capture_output=True)

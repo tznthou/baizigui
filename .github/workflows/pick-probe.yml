@@ -11,6 +11,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
+      - run: defaults write -g AppleLanguages -array zh-Hant-TW en-US
       - run: mkdir -p shots && go build -o /tmp/bz . && python3 build/pick-mac.py /tmp/bz shots
       - run: sips -Z 1300 -s format jpeg -s formatOptions 55 shots/pick-mac.png --out s.jpg >/dev/null; echo B64BEGIN; base64 -b 4000 -i s.jpg; echo B64END
   windows:

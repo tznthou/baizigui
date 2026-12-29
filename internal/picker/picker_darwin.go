@@ -5,7 +5,7 @@ import (
 	"errors"
 )
 
-// 路徑走參數，不拼進程式裡。AppleLanguages 讓系統的按鈕和側邊欄也用中文。
+// 路徑走參數，不拼進程式裡。
 // 視窗層級調高，瀏覽器在前面時才不會被蓋住。
 const script = `function run(argv) {
   ObjC.import('AppKit');
@@ -26,7 +26,7 @@ const script = `function run(argv) {
 
 // Pick 打開視窗，從 start 開始選。
 func Pick(ctx context.Context, start string) (string, error) {
-	return run(ctx, "/usr/bin/osascript", "-l", "JavaScript", "-e", script, start, title, okay, "-AppleLanguages", "(zh-Hant-TW, zh-Hant)")
+	return run(ctx, "/usr/bin/osascript", "-l", "JavaScript", "-e", script, start, title, okay)
 }
 
 // Show 只有 Windows 用得到。
