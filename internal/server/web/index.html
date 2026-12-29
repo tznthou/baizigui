@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>百子櫃</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%23123f47'/%3E%3Cg fill='%231d5a63'%3E%3Crect x='4' y='4' width='11' height='11'/%3E%3Crect x='17' y='4' width='11' height='11'/%3E%3Crect x='4' y='17' width='11' height='11'/%3E%3C/g%3E%3Crect x='17' y='19' width='11' height='11' fill='%23e3bd62'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.5M4 4v4.5h4.5M12 8v4.5l3 1.8"/></symbol>
+  <symbol id="i-off" viewBox="0 0 24 24"><path d="M12 4v8M7.5 6.8a7 7 0 1 0 9 0"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="1"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+</svg>
+
+<header class="top">
+  <h1>百子櫃</h1>
+  <form id="go" class="go" role="search">
+    <label for="path" class="sr">資料夾路徑</label>
+    <input id="path" name="path" autocomplete="off" spellcheck="false" placeholder="輸入資料夾路徑，例如 ~/Downloads">
+    <button type="submit" class="btn">打開</button>
+  </form>
+  <nav aria-label="工具">
+    <button id="open-history" class="tool"><svg><use href="#i-clock"/></svg>紀錄</button>
+    <button id="open-settings" class="tool"><svg><use href="#i-gear"/></svg>設定</button>
+    <button id="quit" class="tool"><svg><use href="#i-off"/></svg>結束</button>
+  </nav>
+</header>
+
+<main>
+  <aside id="places" aria-label="常用資料夾"></aside>
+
+  <section id="v-home" class="view home">
+    <div class="cabinet deco" aria-hidden="true"></div>
+    <div class="intro">
+      <h2>先挑一個資料夾打開</h2>
+      <p>你會看到空間被誰占走，再決定要不要幫散落的檔案分抽屜。搬動前都會先給你看，搬完也能整批復原。這個程式不會刪除任何檔案。</p>
+    </div>
+  </section>
+
+  <section id="v-busy" class="view busy" hidden aria-live="polite">
+    <div class="pulls" aria-hidden="true"><i></i><i></i><i></i></div>
+    <p id="busy-text"></p>
+    <p id="busy-sub" class="muted"></p>
+    <button id="cancel" class="btn">取消</button>
+  </section>
+
+  <section id="v-map" class="view map" hidden>
+    <div class="maphead">
+      <ol id="crumbs" class="crumbs" aria-label="目前位置"></ol>
+      <div class="seg" role="group" aria-label="顯示方式">
+        <button id="as-map" aria-pressed="true">空間圖</button><button id="as-list" aria-pressed="false">清單</button>
+      </div>
+    </div>
+    <div class="mapbody">
+      <div class="stage">
+        <div id="tiles" class="tiles"></div>
+        <div id="table" class="tablewrap" hidden></div>
+        <p id="readout" class="readout"></p>
+      </div>
+      <div class="side">
+        <p class="sum"><strong id="total"></strong><span id="count"></span></p>
+        <ul id="legend" class="legend"></ul>
+        <div id="guard" class="guard" hidden></div>
+        <div id="actions">
+          <h3>分抽屜</h3>
+          <p id="loose"></p>
+          <label class="check"><input type="checkbox" id="use-ai"><span>請 AI 判斷 <small id="ai-name"></small></span></label>
+          <div id="ai-more" hidden>
+            <label for="pref">整理偏好（可留空）</label>
+            <textarea id="pref" rows="3" maxlength="1000" placeholder="例如：發票照年份分，課程講義放一起"></textarea>
+            <p class="muted">會送出檔名、大小、日期和子資料夾名稱，不送檔案內容。</p>
+          </div>
+          <button id="do-plan" class="btn main">看看怎麼分</button>
+          <h3>騰出空間</h3>
+          <p>找出這裡和子資料夾中內容相同的檔案，以及放超過 30 天的安裝檔。</p>
+          <button id="do-clean" class="btn">找找看</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="v-plan" class="view plan" hidden>
+    <div class="planhead">
+      <div><h2 id="plan-title"></h2><p id="plan-sub" class="muted"></p></div>
+      <button id="plan-back" class="btn">回空間圖</button>
+    </div>
+    <p id="plan-note" class="note" hidden></p>
+    <div class="planbody">
+      <div id="cabinet" class="cabinet" role="group" aria-label="抽屜"></div>
+      <div id="tray" class="tray" role="region" aria-label="抽屜內容"></div>
+    </div>
+    <div class="bar">
+      <p id="bar-text"></p>
+      <button id="apply" class="btn main"></button>
+    </div>
+  </section>
+
+  <section id="v-done" class="view done" hidden>
+    <div class="donebox">
+      <h2 id="done-title"></h2>
+      <p id="done-sub"></p>
+      <div id="done-fail"></div>
+      <div class="row"><button id="done-undo" class="btn">全部復原</button><button id="done-map" class="btn main">看整理後的樣子</button></div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" role="alert" hidden><span id="toast-text"></span><button id="toast-x" aria-label="關閉訊息"><svg><use href="#i-x"/></svg></button></div>
+
+<dialog id="d-settings" aria-labelledby="set-title">
+  <form id="set" method="dialog">
+    <div class="dhead"><h2 id="set-title">設定</h2><button type="button" class="tool" data-close aria-label="關閉設定"><svg><use href="#i-x"/></svg></button></div>
+    <label class="check"><input type="checkbox" id="s-use"><span>整理時預設請 AI 判斷</span></label>
+    <label for="s-provider">AI 服務</label>
+    <select id="s-provider">
+      <option value="anthropic">Anthropic（Claude）</option>
+      <option value="openai">OpenAI</option>
+      <option value="gemini">Google Gemini</option>
+      <option value="ollama">Ollama（在這台電腦上跑）</option>
+      <option value="custom">其他 OpenAI 相容服務</option>
+    </select>
+    <div id="s-base-row"><label for="s-base">服務網址</label><input id="s-base" autocomplete="off" spellcheck="false"></div>
+    <label for="s-key">API 金鑰</label>
+    <input id="s-key" type="password" autocomplete="off" aria-describedby="s-key-hint">
+    <p id="s-key-hint" class="muted"></p>
+    <label class="check" id="s-clear-row"><input type="checkbox" id="s-clear"><span>刪除已存的金鑰</span></label>
+    <label for="s-model">型號</label>
+    <div class="row"><input id="s-model" list="s-models" autocomplete="off" spellcheck="false"><button type="button" id="s-list" class="btn">列出型號</button></div>
+    <datalist id="s-models"></datalist>
+    <p id="s-msg" class="muted" role="status"></p>
+    <div class="row end"><button type="button" id="s-test" class="btn">測試連線</button><button type="submit" class="btn main">儲存</button></div>
+  </form>
+</dialog>
+
+<dialog id="d-history" aria-labelledby="his-title">
+  <div class="dhead"><h2 id="his-title">整理紀錄</h2><button type="button" class="tool" data-close aria-label="關閉紀錄"><svg><use href="#i-x"/></svg></button></div>
+  <div id="his"></div>
+</dialog>
+
+<script src="app.js" defer></script>
+</body>
+</html>

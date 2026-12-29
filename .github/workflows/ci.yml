@@ -1,0 +1,44 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./... && GOOS=darwin GOARCH=arm64 go vet ./...
+      - run: go test -race ./...
+  # macOS 的執行時間比較貴，只有手動觸發時才跑
+  mac:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: go test ./...
+      - run: build/package.sh
+      - run: build/smoke.sh
+      - name: 用 Finder 的方式打開 App
+        run: |
+          open "dist/百子櫃.app"
+          F="$HOME/Library/Application Support/Baizigui/run.json"
+          for i in $(seq 1 40); do [ -f "$F" ] && break; sleep 0.5; done
+          test -f "$F"
+          PORT=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['port'])" "$F")
+          TOKEN=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['token'])" "$F")
+          curl -sSf -H "X-Baizi-Token: $TOKEN" "http://127.0.0.1:$PORT/api/state" | python3 -m json.tool --no-ensure-ascii | head -30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: baizigui-mac
+          path: dist/baizigui-mac.zip

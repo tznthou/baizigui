@@ -1,0 +1,36 @@
+package kind
+
+import "testing"
+
+func TestSuggest(t *testing.T) {
+	for in, want := range map[string]string{
+		"螢幕截圖 2026-01-01.png": DrawerShot, "Screenshot 2026.PNG": DrawerShot, "Screen Shot.png": DrawerShot,
+		"IMG_1.HEIC": DrawerImage, "電費帳單.pdf": DrawerReceipt, "invoice_1.pdf": DrawerReceipt, "Billy 的歌.pdf": DrawerDoc,
+		"租屋合約.docx": DrawerContract, "Agenda.pdf": DrawerDoc, "a.tar.gz": DrawerArchive, "x.dmg": DrawerInstaller,
+		"發票.zip": DrawerArchive, "沒有副檔名": "", "x.weird": "", "截圖工具.dmg": DrawerInstaller,
+	} {
+		if got, why := Suggest(in); got != want || why == "" {
+			t.Errorf("%s：得到 %q（%s），應該是 %q", in, got, why, want)
+		}
+	}
+}
+
+func TestOf(t *testing.T) {
+	for in, want := range map[string]Kind{"a.JPG": Image, "a.mov": Media, "a.pdf": Document, "a.zip": Archive, "a.go": Code, "a": Other, ".zshrc": Other} {
+		if got := Of(in); got != want {
+			t.Errorf("%s：%v", in, got)
+		}
+	}
+}
+
+func TestIsPackage與Partial(t *testing.T) {
+	if !IsPackage("Xcode.APP") || !IsPackage("照片.photoslibrary") || IsPackage("app") || IsPackage("v1.2") {
+		t.Error("套件判斷不對")
+	}
+	if !Partial("x.zip.crdownload") || Partial("x.zip") {
+		t.Error("下載中判斷不對")
+	}
+	if !Installer("a.PKG") || Installer("a.zip") {
+		t.Error("安裝檔判斷不對")
+	}
+}

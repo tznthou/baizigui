@@ -1,0 +1,837 @@
+// Package server 是只給本機使用的 HTTP 介面。
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"baizigui/internal/ai"
+	"baizigui/internal/fsx"
+	"baizigui/internal/guard"
+	"baizigui/internal/kind"
+	"baizigui/internal/mover"
+	"baizigui/internal/plan"
+	"baizigui/internal/scan"
+)
+
+//go:embed web
+var webFS embed.FS
+
+// Options 是啟動設定。
+type Options struct {
+	DataDir string
+	Home    string
+	Port    int
+	Token   string
+	Version string
+	Quit    func()
+}
+
+// Server 保存目前掃描結果和提案。一次只服務一個人，所以只留最近的一份。
+type Server struct {
+	opt    Options
+	host   string
+	cookie string
+	mov    *mover.Mover
+	mux    *http.ServeMux
+
+	mu    sync.Mutex
+	cfg   Config
+	root  string
+	tree  *scan.Dir
+	plans map[string]*plan.Plan
+	codes map[string]time.Time
+
+	heavy   sync.Mutex // 掃描、提案、搬動一次只做一件
+	thumbs  chan struct{}
+	prog    atomic.Pointer[progress]
+	viewers atomic.Int32
+	active  atomic.Int32
+	last    atomic.Int64
+}
+
+type progress struct {
+	phase string
+	read  func() (done, total int64)
+}
+
+// New 建立伺服器。
+func New(opt Options) (*Server, error) {
+	m, err := mover.New(filepath.Join(opt.DataDir, "history"))
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{
+		opt:    opt,
+		host:   fmt.Sprintf("127.0.0.1:%d", opt.Port),
+		cookie: fmt.Sprintf("baizi_%d", opt.Port),
+		mov:    m,
+		cfg:    loadConfig(filepath.Join(opt.DataDir, "config.json")),
+		plans:  map[string]*plan.Plan{},
+		codes:  map[string]time.Time{},
+		thumbs: make(chan struct{}, 2),
+	}
+	s.last.Store(time.Now().UnixNano())
+	s.routes()
+	return s, nil
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// NewToken 產生這次執行專用的通行碼。
+func NewToken() string { return randomHex(32) }
+
+func (s *Server) routes() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", s.index)
+	mux.HandleFunc("GET /app.js", s.asset("app.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /app.css", s.asset("app.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) { reply(w, map[string]bool{"ok": true}) })
+	mux.HandleFunc("POST /api/launch", s.launch)
+	mux.HandleFunc("GET /api/alive", s.alive)
+	mux.HandleFunc("GET /api/state", s.state)
+	mux.HandleFunc("GET /api/progress", s.progress)
+	mux.HandleFunc("POST /api/scan", s.scan)
+	mux.HandleFunc("GET /api/map", s.viewMap)
+	mux.HandleFunc("POST /api/plan", s.makePlan)
+	mux.HandleFunc("POST /api/clean", s.makeClean)
+	mux.HandleFunc("POST /api/apply", s.apply)
+	mux.HandleFunc("POST /api/undo", s.undo)
+	mux.HandleFunc("GET /api/history", s.history)
+	mux.HandleFunc("GET /api/thumb", s.thumb)
+	mux.HandleFunc("POST /api/reveal", s.reveal)
+	mux.HandleFunc("POST /api/settings", s.settings)
+	mux.HandleFunc("POST /api/models", s.models)
+	mux.HandleFunc("POST /api/test", s.testAI)
+	mux.HandleFunc("POST /api/quit", s.quit)
+	s.mux = mux
+}
+
+// ServeHTTP 先擋掉不是自己畫面發出的要求，再分派。
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("Cache-Control", "no-store")
+
+	if r.Host != s.host { // 擋 DNS rebinding
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if o := r.Header.Get("Origin"); o != "" && o != "http://"+s.host {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if r.URL.Path == "/" && r.URL.Query().Get("c") != "" {
+		s.enter(w, r)
+		return
+	}
+	if !s.authed(r) {
+		http.Error(w, "請從百子櫃 App 重新開啟。", http.StatusUnauthorized)
+		return
+	}
+	s.last.Store(time.Now().UnixNano())
+	s.active.Add(1)
+	defer func() {
+		s.active.Add(-1)
+		s.last.Store(time.Now().UnixNano())
+	}()
+	s.mux.ServeHTTP(w, r)
+}
+
+func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
+
+func (s *Server) authed(r *http.Request) bool {
+	if same(r.Header.Get("X-Baizi-Token"), s.opt.Token) {
+		return true
+	}
+	c, err := r.Cookie(s.cookie)
+	return err == nil && same(c.Value, s.opt.Token)
+}
+
+// launch 換一張只能用一次、60 秒內有效的入場券，長期通行碼就不必出現在網址裡。
+func (s *Server) launch(w http.ResponseWriter, r *http.Request) {
+	reply(w, map[string]string{"url": s.EntryURL()})
+}
+
+// EntryURL 產生一次性的開啟網址。
+func (s *Server) EntryURL() string {
+	code := randomHex(16)
+	s.mu.Lock()
+	now := time.Now()
+	for k, t := range s.codes {
+		if now.After(t) {
+			delete(s.codes, k)
+		}
+	}
+	s.codes[code] = now.Add(time.Minute)
+	s.mu.Unlock()
+	return "http://" + s.host + "/?c=" + code
+}
+
+func (s *Server) enter(w http.ResponseWriter, r *http.Request) {
+	code := r.URL.Query().Get("c")
+	s.mu.Lock()
+	exp, ok := s.codes[code]
+	delete(s.codes, code)
+	s.mu.Unlock()
+	if (!ok || time.Now().After(exp)) && !s.authed(r) {
+		http.Error(w, "這個連結已經用過或過期了，請從百子櫃 App 重新開啟。", http.StatusUnauthorized)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: s.cookie, Value: s.opt.Token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	// 用頁面跳轉而不是 303：從別的 App 開啟時，Strict cookie 在轉址鏈裡不會送出。
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Refresh", "0; url=/")
+	fmt.Fprint(w, `<!doctype html><meta charset="utf-8"><title>百子櫃</title><a href="/">開啟百子櫃</a>`)
+}
+
+// Idle 回傳沒有人在看、也沒有工作在跑的時間。
+func (s *Server) Idle() time.Duration {
+	if s.viewers.Load() > 0 || s.active.Load() > 0 {
+		return 0
+	}
+	return time.Since(time.Unix(0, s.last.Load()))
+}
+
+// alive 是一條長連線，讓伺服器知道畫面還開著；畫面關掉一陣子後程式就自己結束。
+func (s *Server) alive(w http.ResponseWriter, r *http.Request) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "no stream", http.StatusInternalServerError)
+		return
+	}
+	s.viewers.Add(1)
+	defer s.viewers.Add(-1)
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprint(w, "retry: 2000\n\ndata: ok\n\n")
+	fl.Flush()
+	t := time.NewTicker(25 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-t.C:
+			if _, err := fmt.Fprint(w, ": \n\n"); err != nil {
+				return
+			}
+			fl.Flush()
+		}
+	}
+}
+
+func (s *Server) index(w http.ResponseWriter, r *http.Request) {
+	s.asset("index.html", "text/html; charset=utf-8")(w, r)
+}
+
+func (s *Server) asset(name, ctype string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		b, err := webFS.ReadFile("web/" + name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", ctype)
+		_, _ = w.Write(b)
+	}
+}
+
+func reply(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func read(w http.ResponseWriter, r *http.Request, v any) bool {
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		fail(w, http.StatusUnsupportedMediaType, "要求的格式不對")
+		return false
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(v); err != nil {
+		fail(w, http.StatusBadRequest, "要求的格式不對")
+		return false
+	}
+	return true
+}
+
+func explain(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "已取消"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "等太久了，請再試一次"
+	case errors.Is(err, fs.ErrPermission):
+		return "沒有權限讀這個資料夾。到「系統設定 → 隱私權與安全性 → 檔案與檔案夾」允許百子櫃，再試一次。"
+	case errors.Is(err, fs.ErrNotExist):
+		return "找不到這個資料夾"
+	}
+	return err.Error()
+}
+
+type place struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+func (s *Server) state(w http.ResponseWriter, r *http.Request) {
+	var places []place
+	for _, p := range [][2]string{{"下載項目", "Downloads"}, {"桌面", "Desktop"}, {"文件", "Documents"}, {"圖片", "Pictures"}, {"影片", "Movies"}, {"音樂", "Music"}} {
+		full := filepath.Join(s.opt.Home, p[1])
+		// 只看存不存在，不讀內容，免得一開啟就跳出一排權限詢問。
+		if fi, err := os.Lstat(full); err == nil && fi.IsDir() {
+			places = append(places, place{p[0], full})
+		}
+	}
+	places = append(places, place{"個人專屬", s.opt.Home})
+	s.mu.Lock()
+	cfg := s.publicConfig()
+	s.mu.Unlock()
+	reply(w, map[string]any{"places": places, "home": s.opt.Home, "settings": cfg, "version": s.opt.Version, "mac": runtime.GOOS == "darwin"})
+}
+
+func (s *Server) publicConfig() map[string]any {
+	profiles := map[string]any{}
+	for _, n := range []string{ai.Anthropic, ai.OpenAI, ai.Gemini, ai.Ollama, ai.Custom} {
+		p := s.cfg.Profiles[n]
+		base, model := p.BaseURL, p.Model
+		if base == "" {
+			base = ai.DefaultBase[n]
+		}
+		if model == "" {
+			model = ai.DefaultModel[n]
+		}
+		profiles[n] = map[string]any{"baseURL": base, "model": model, "hasKey": p.Key != ""}
+	}
+	return map[string]any{"useAI": s.cfg.UseAI, "provider": s.cfg.Provider, "preference": s.cfg.Preference, "profiles": profiles}
+}
+
+func (s *Server) begin(w http.ResponseWriter, p *progress) bool {
+	if !s.heavy.TryLock() {
+		fail(w, http.StatusConflict, "上一件工作還沒做完")
+		return false
+	}
+	s.prog.Store(p)
+	return true
+}
+
+func (s *Server) end() {
+	s.prog.Store(nil)
+	s.heavy.Unlock()
+}
+
+func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
+	p := s.prog.Load()
+	if p == nil {
+		reply(w, map[string]any{"phase": ""})
+		return
+	}
+	a, b := p.read()
+	reply(w, map[string]any{"phase": p.phase, "a": a, "b": b})
+}
+
+// resolve 把使用者給的路徑變成真正的絕對路徑。
+func (s *Server) resolve(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "~" || strings.HasPrefix(raw, "~/") {
+		raw = filepath.Join(s.opt.Home, strings.TrimPrefix(raw, "~"))
+	}
+	if !filepath.IsAbs(raw) {
+		return "", errors.New("請輸入完整路徑，例如 ~/Downloads")
+	}
+	p, err := filepath.EvalSymlinks(raw)
+	if err != nil {
+		return "", err
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return "", err
+	}
+	if !fi.IsDir() {
+		return "", errors.New("這是檔案，不是資料夾")
+	}
+	return p, nil
+}
+
+func (s *Server) scan(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Path string }
+	if !read(w, r, &in) {
+		return
+	}
+	root, err := s.resolve(in.Path)
+	if err != nil {
+		fail(w, http.StatusBadRequest, explain(err))
+		return
+	}
+	pr := &scan.Progress{}
+	if !s.begin(w, &progress{"scan", func() (int64, int64) { return pr.Files.Load(), pr.Bytes.Load() }}) {
+		return
+	}
+	defer s.end()
+	s.mu.Lock()
+	s.tree = nil // 先放掉舊的，新舊兩棵樹不同時占記憶體
+	s.mu.Unlock()
+	t, err := scan.Run(r.Context(), root, pr)
+	if err != nil {
+		fail(w, http.StatusBadRequest, explain(err))
+		return
+	}
+	s.mu.Lock()
+	s.root, s.tree = root, t
+	s.mu.Unlock()
+	debug.FreeOSMemory()
+	reply(w, s.describe(root, t))
+}
+
+func (s *Server) viewMap(w http.ResponseWriter, r *http.Request) {
+	path, err := s.resolve(r.URL.Query().Get("path"))
+	if err != nil {
+		fail(w, http.StatusBadRequest, explain(err))
+		return
+	}
+	s.mu.Lock()
+	root, t := s.root, s.tree
+	s.mu.Unlock()
+	if t == nil {
+		fail(w, http.StatusConflict, "還沒有掃描")
+		return
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		fail(w, http.StatusBadRequest, "這個位置不在目前掃描的範圍裡")
+		return
+	}
+	d := t.Find(rel)
+	if d == nil || d.Opaque {
+		if d, err = scan.Run(r.Context(), path, nil); err != nil {
+			fail(w, http.StatusBadRequest, explain(err))
+			return
+		}
+	}
+	reply(w, s.describe(path, d))
+}
+
+type tile struct {
+	Name  string `json:"name"`
+	Path  string `json:"path,omitempty"`
+	Size  int64  `json:"size"`
+	Kind  string `json:"kind"`
+	Dir   bool   `json:"dir,omitempty"`
+	Files int64  `json:"files,omitempty"`
+	Pkg   bool   `json:"pkg,omitempty"`
+	Lock  bool   `json:"lock,omitempty"`
+	Rest  bool   `json:"rest,omitempty"`
+}
+
+const maxTiles = 60
+
+func (s *Server) describe(path string, d *scan.Dir) map[string]any {
+	tiles := []tile{}
+	for _, c := range d.Dirs {
+		tiles = append(tiles, tile{Name: c.Name, Path: filepath.Join(path, c.Name), Size: c.Size, Kind: c.Main().String(), Dir: true, Files: c.Files, Pkg: c.Opaque, Lock: c.Denied})
+	}
+	for _, f := range d.Top {
+		tiles = append(tiles, tile{Name: f.Name, Path: filepath.Join(path, f.Name), Size: f.Size, Kind: f.Kind.String()})
+	}
+	sortTiles(tiles)
+	restN, rest := d.RestN, d.Rest
+	if len(tiles) > maxTiles {
+		for _, t := range tiles[maxTiles:] {
+			rest += t.Size
+			if t.Dir {
+				restN += max(t.Files, 1)
+			} else {
+				restN++
+			}
+		}
+		tiles = tiles[:maxTiles]
+	}
+	if restN > 0 {
+		tiles = append(tiles, tile{Name: fmt.Sprintf("其餘 %d 個檔案", restN), Size: rest, Kind: kind.Other.String(), Rest: true, Files: restN})
+	}
+	kinds := map[string]int64{}
+	for i, v := range d.Kinds {
+		kinds[kind.Kind(i).String()] = v
+	}
+	loose := int64(len(d.Top)) + d.RestN
+	return map[string]any{
+		"path": path, "size": d.Size, "files": d.Files, "loose": loose, "tiles": tiles, "kinds": kinds,
+		"guard": guard.Reason(path, s.opt.Home),
+	}
+}
+
+func sortTiles(t []tile) {
+	sort.SliceStable(t, func(i, j int) bool { return t[i].Size > t[j].Size })
+}
+
+func (s *Server) target(w http.ResponseWriter, raw string) (string, bool) {
+	p, err := s.resolve(raw)
+	if err != nil {
+		fail(w, http.StatusBadRequest, explain(err))
+		return "", false
+	}
+	if why := guard.Reason(p, s.opt.Home); why != "" {
+		fail(w, http.StatusForbidden, why)
+		return "", false
+	}
+	return p, true
+}
+
+func (s *Server) keep(p *plan.Plan) {
+	p.ID = randomHex(8)
+	s.mu.Lock()
+	s.plans = map[string]*plan.Plan{p.ID: p} // 只留最新的一份
+	s.mu.Unlock()
+}
+
+func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Path       string
+		UseAI      bool
+		Preference string
+	}
+	if !read(w, r, &in) {
+		return
+	}
+	root, ok := s.target(w, in.Path)
+	if !ok {
+		return
+	}
+	var done, total atomic.Int64
+	if !s.begin(w, &progress{"plan", func() (int64, int64) { return done.Load(), total.Load() }}) {
+		return
+	}
+	defer s.end()
+	p, err := plan.Sort(r.Context(), root)
+	if err != nil {
+		fail(w, http.StatusBadRequest, explain(err))
+		return
+	}
+	out := map[string]any{"plan": p}
+	if in.UseAI && len(p.Items) > 0 {
+		pref := strings.TrimSpace(in.Preference)
+		if rs := []rune(pref); len(rs) > 1000 {
+			pref = string(rs[:1000])
+		}
+		s.mu.Lock()
+		s.cfg.Preference = pref
+		_ = saveConfig(filepath.Join(s.opt.DataDir, "config.json"), s.cfg)
+		name, prof := s.cfg.Provider, s.cfg.Profiles[s.cfg.Provider]
+		s.mu.Unlock()
+		pr, err := ai.New(name, prof)
+		var u ai.Usage
+		if err == nil {
+			u, err = ai.Refine(r.Context(), pr, p, pref, func(a, b int) { done.Store(int64(a)); total.Store(int64(b)) })
+		}
+		if r.Context().Err() != nil {
+			fail(w, http.StatusBadRequest, "已取消")
+			return
+		}
+		out["usage"] = u
+		if err != nil {
+			out["aiError"] = explain(err)
+		}
+	}
+	s.keep(p)
+	reply(w, out)
+}
+
+func (s *Server) makeClean(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Path string }
+	if !read(w, r, &in) {
+		return
+	}
+	root, ok := s.target(w, in.Path)
+	if !ok {
+		return
+	}
+	pr := &plan.Progress{}
+	if !s.begin(w, &progress{"clean", func() (int64, int64) { return pr.Files.Load(), pr.Bytes.Load() }}) {
+		return
+	}
+	defer s.end()
+	p, err := plan.Clean(r.Context(), root, s.opt.Home, time.Now(), pr)
+	if err != nil {
+		fail(w, http.StatusBadRequest, explain(err))
+		return
+	}
+	s.keep(p)
+	debug.FreeOSMemory()
+	reply(w, map[string]any{"plan": p})
+}
+
+func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Plan  string
+		Moves []mover.Move
+	}
+	if !read(w, r, &in) {
+		return
+	}
+	if !s.begin(w, &progress{"apply", func() (int64, int64) { return 0, 0 }}) {
+		return
+	}
+	defer s.end()
+	s.mu.Lock()
+	p := s.plans[in.Plan]
+	s.mu.Unlock()
+	if p == nil {
+		fail(w, http.StatusConflict, "這份提案已經過期，請重新產生")
+		return
+	}
+	if why := guard.Reason(p.Root, s.opt.Home); why != "" {
+		fail(w, http.StatusForbidden, why)
+		return
+	}
+	res, err := s.mov.Apply(p, in.Moves)
+	if res != nil {
+		s.mu.Lock()
+		delete(s.plans, in.Plan) // 同一份提案不能套用兩次
+		s.mu.Unlock()
+	}
+	if err != nil {
+		msg := explain(err)
+		if res != nil && res.Moved > 0 {
+			msg += fmt.Sprintf("（已搬 %d 個，可以在紀錄裡復原）", res.Moved)
+		}
+		fail(w, http.StatusBadRequest, msg)
+		return
+	}
+	reply(w, res)
+}
+
+func (s *Server) undo(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Batch string }
+	if !read(w, r, &in) {
+		return
+	}
+	if !s.begin(w, &progress{"undo", func() (int64, int64) { return 0, 0 }}) {
+		return
+	}
+	defer s.end()
+	res, err := s.mov.Undo(in.Batch)
+	if err != nil {
+		fail(w, http.StatusBadRequest, explain(err))
+		return
+	}
+	reply(w, res)
+}
+
+func (s *Server) history(w http.ResponseWriter, r *http.Request) {
+	h, err := s.mov.History(30)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, explain(err))
+		return
+	}
+	reply(w, h)
+}
+
+func (s *Server) item(r *http.Request) (*plan.Plan, *plan.Item) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.plans[r.URL.Query().Get("plan")]
+	if p == nil {
+		return nil, nil
+	}
+	for _, it := range p.Items {
+		if fmt.Sprint(it.ID) == r.URL.Query().Get("id") {
+			return p, it
+		}
+	}
+	return nil, nil
+}
+
+func (s *Server) thumb(w http.ResponseWriter, r *http.Request) {
+	p, it := s.item(r)
+	if it == nil {
+		http.NotFound(w, r)
+		return
+	}
+	path := filepath.Join(p.Root, it.Rel)
+	fi, err := os.Lstat(path)
+	if err != nil || !it.Same(fi) || fsx.Dataless(fi) {
+		http.NotFound(w, r)
+		return
+	}
+	select {
+	case s.thumbs <- struct{}{}:
+		defer func() { <-s.thumbs }()
+	case <-r.Context().Done():
+		return
+	}
+	b, ctype, err := thumbnail(r.Context(), path)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Cache-Control", "private, max-age=600")
+	_, _ = w.Write(b)
+}
+
+func (s *Server) reveal(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Path string }
+	if !read(w, r, &in) {
+		return
+	}
+	if !filepath.IsAbs(in.Path) {
+		fail(w, http.StatusBadRequest, "路徑不對")
+		return
+	}
+	if _, err := os.Lstat(in.Path); err != nil {
+		fail(w, http.StatusBadRequest, "檔案已經不在這裡了")
+		return
+	}
+	if runtime.GOOS != "darwin" {
+		fail(w, http.StatusNotImplemented, "只有在 Mac 上才能用 Finder 顯示")
+		return
+	}
+	if err := exec.Command("/usr/bin/open", "-R", in.Path).Run(); err != nil {
+		fail(w, http.StatusInternalServerError, "Finder 沒有回應")
+		return
+	}
+	reply(w, map[string]bool{"ok": true})
+}
+
+type settingsIn struct {
+	UseAI    bool
+	Provider string
+	BaseURL  string
+	Model    string
+	Key      string
+	ClearKey bool
+}
+
+// merged 套用輸入值。換了服務網址卻沒給新金鑰時，舊金鑰會作廢，不會被送到新的網址。
+func (s *Server) merged(in settingsIn) (ai.Profile, error) {
+	switch in.Provider {
+	case ai.Anthropic, ai.OpenAI, ai.Gemini, ai.Ollama, ai.Custom:
+	default:
+		return ai.Profile{}, errors.New("不支援這個 AI 服務")
+	}
+	old := s.cfg.Profiles[in.Provider]
+	p := ai.Profile{BaseURL: strings.TrimSpace(in.BaseURL), Model: strings.TrimSpace(in.Model), Key: strings.TrimSpace(in.Key)}
+	if in.Provider == ai.Anthropic {
+		p.BaseURL = ""
+	} else {
+		if p.BaseURL == "" {
+			p.BaseURL = ai.DefaultBase[in.Provider]
+		}
+		if err := ai.CheckBase(p.BaseURL); err != nil {
+			return ai.Profile{}, err
+		}
+	}
+	if p.Key == "" && !in.ClearKey && p.BaseURL == old.BaseURL {
+		p.Key = old.Key
+	}
+	return p, nil
+}
+
+func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
+	var in settingsIn
+	if !read(w, r, &in) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := s.merged(in)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.cfg.UseAI, s.cfg.Provider = in.UseAI, in.Provider
+	s.cfg.Profiles[in.Provider] = p
+	if err := saveConfig(filepath.Join(s.opt.DataDir, "config.json"), s.cfg); err != nil {
+		fail(w, http.StatusInternalServerError, "設定存不起來："+err.Error())
+		return
+	}
+	reply(w, s.publicConfig())
+}
+
+func (s *Server) trial(w http.ResponseWriter, r *http.Request) (ai.Provider, bool) {
+	var in settingsIn
+	if !read(w, r, &in) {
+		return nil, false
+	}
+	s.mu.Lock()
+	p, err := s.merged(in)
+	s.mu.Unlock()
+	if err == nil {
+		var pr ai.Provider
+		if pr, err = ai.New(in.Provider, p); err == nil {
+			return pr, true
+		}
+	}
+	fail(w, http.StatusBadRequest, err.Error())
+	return nil, false
+}
+
+func (s *Server) models(w http.ResponseWriter, r *http.Request) {
+	pr, ok := s.trial(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	m, err := pr.Models(ctx)
+	if err != nil {
+		fail(w, http.StatusBadGateway, explain(err))
+		return
+	}
+	reply(w, m)
+}
+
+func (s *Server) testAI(w http.ResponseWriter, r *http.Request) {
+	pr, ok := s.trial(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	if err := ai.Ping(ctx, pr); err != nil {
+		fail(w, http.StatusBadGateway, explain(err))
+		return
+	}
+	reply(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) quit(w http.ResponseWriter, r *http.Request) {
+	if !s.heavy.TryLock() {
+		fail(w, http.StatusConflict, "還有工作在進行，做完再結束")
+		return
+	}
+	s.heavy.Unlock()
+	reply(w, map[string]bool{"ok": true})
+	if s.opt.Quit != nil {
+		go s.opt.Quit()
+	}
+}

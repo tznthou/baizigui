@@ -1,0 +1,206 @@
+package plan
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"baizigui/internal/kind"
+)
+
+func put(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func drawers(p *Plan) map[string]string {
+	m := map[string]string{}
+	for _, it := range p.Items {
+		m[it.Rel] = it.Drawer
+	}
+	return m
+}
+
+func TestSort只看直屬散檔(t *testing.T) {
+	d := t.TempDir()
+	for _, n := range []string{"a.png", "b.png", "發票 1.pdf", "發票 2.pdf", "x.unknown", ".hidden", "半.crdownload", "lone.ttf",
+		"sub/deep.png", "A.app/bin", "報表.xlsx", "筆記.txt"} {
+		put(t, filepath.Join(d, n), n)
+	}
+	if err := os.Symlink("/etc/hosts", filepath.Join(d, "捷徑.png")); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Sort(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"a.png": kind.DrawerImage, "b.png": kind.DrawerImage,
+		"發票 1.pdf": kind.DrawerReceipt, "發票 2.pdf": kind.DrawerReceipt,
+		"x.unknown": "", "lone.ttf": "", // 落單的不另開抽屜
+		"報表.xlsx": kind.DrawerDoc, "筆記.txt": kind.DrawerDoc, // 落單的試算表併進文件
+	}
+	got := drawers(p)
+	if len(got) != len(want) {
+		t.Fatalf("檔案清單不對：%v", got)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s：得到 %q，應該是 %q", k, got[k], v)
+		}
+	}
+	if p.Skipped != 2 {
+		t.Errorf("略過數 = %d，應該是 2（下載中、捷徑）", p.Skipped)
+	}
+	if len(p.Folders) != 1 || p.Folders[0] != "sub" {
+		t.Errorf("既有資料夾 = %v", p.Folders)
+	}
+	ids := map[int]bool{}
+	for _, it := range p.Items {
+		if it.ID == 0 || ids[it.ID] {
+			t.Errorf("編號重複或為零：%+v", it)
+		}
+		ids[it.ID] = true
+	}
+}
+
+func TestSort沿用既有同義資料夾(t *testing.T) {
+	d := t.TempDir()
+	put(t, filepath.Join(d, "Screenshots/x.png"), "1")
+	put(t, filepath.Join(d, "螢幕截圖 1.png"), "1")
+	p, err := Sort(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := drawers(p)["螢幕截圖 1.png"]; got != "Screenshots" {
+		t.Fatalf("得到 %q：既有資料夾就算只收一個檔案也該沿用", got)
+	}
+}
+
+func TestSort超過上限會說(t *testing.T) {
+	d := t.TempDir()
+	for i := 0; i < MaxItems+3; i++ {
+		put(t, filepath.Join(d, strings.Repeat("a", i%50+1)+time.Unix(int64(i), 0).Format("150405")+".txt"), "")
+	}
+	n, _ := os.ReadDir(d)
+	p, err := Sort(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Items) != MaxItems || p.Truncated != len(n)-MaxItems {
+		t.Fatalf("items=%d truncated=%d total=%d", len(p.Items), p.Truncated, len(n))
+	}
+}
+
+func TestCleanDrawer(t *testing.T) {
+	for _, bad := range []string{"", "   ", ".", "..", ".隱藏", "a/b", "../x", `a\b`, "a:b", "a\x00b", "a\nb", "a\u202eb", "a\u200bb", "壞.app", strings.Repeat("長", 41), "\xff"} {
+		if got, err := CleanDrawer(bad); err == nil {
+			t.Errorf("%q 應該被拒絕，卻得到 %q", bad, got)
+		}
+	}
+	for in, want := range map[string]string{" 發票 ": "發票", "2026 稅務": "2026 稅務", "e\u0301": "é", strings.Repeat("長", 40): strings.Repeat("長", 40)} {
+		if got, err := CleanDrawer(in); err != nil || got != want {
+			t.Errorf("%q：得到 %q, %v", in, got, err)
+		}
+	}
+}
+
+func TestMatchFolder不分大小寫與組合字(t *testing.T) {
+	if got := MatchFolder("photos", []string{"Photos"}); got != "Photos" {
+		t.Error(got)
+	}
+	if got := MatchFolder("Café", []string{"Cafe\u0301"}); got != "Cafe\u0301" {
+		t.Error(got)
+	}
+	if got := MatchFolder("新的", []string{"舊的"}); got != "新的" {
+		t.Error(got)
+	}
+}
+
+func TestClean找重複(t *testing.T) {
+	d := t.TempDir()
+	big := strings.Repeat("甲", 40000) // 120 KB，超過開頭比對的長度
+	near := big[:len(big)-3] + "乙"    // 大小和開頭都一樣，只有結尾不同
+	now := time.Now()
+	put(t, filepath.Join(d, "相簿/原圖.jpg"), big)
+	put(t, filepath.Join(d, "原圖 (1).jpg"), big)
+	put(t, filepath.Join(d, "很像.jpg"), near)
+	put(t, filepath.Join(d, "小1.txt"), "same")
+	put(t, filepath.Join(d, "小2.txt"), "same")
+	put(t, filepath.Join(d, "proj/package.json"), "{}")
+	put(t, filepath.Join(d, "proj/copy.jpg"), big)
+	put(t, filepath.Join(d, "node_modules/copy.jpg"), big)
+	put(t, filepath.Join(d, "X.app/copy.jpg"), big)
+	put(t, filepath.Join(d, ".cache/copy.jpg"), big)
+	put(t, filepath.Join(d, Hold, "copy.jpg"), big)
+	put(t, filepath.Join(d, "old.dmg"), "old installer")
+	put(t, filepath.Join(d, "new.dmg"), "new installer")
+	if err := os.Link(filepath.Join(d, "相簿/原圖.jpg"), filepath.Join(d, "硬連結.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	old := now.Add(-31 * 24 * time.Hour)
+	if err := os.Chtimes(filepath.Join(d, "old.dmg"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	recent := now.Add(-29 * 24 * time.Hour)
+	if err := os.Chtimes(filepath.Join(d, "new.dmg"), recent, recent); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Clean(context.Background(), d, "/nohome", now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := drawers(p)
+	if len(got) != 2 || got["原圖 (1).jpg"] != Hold || got["old.dmg"] != Hold {
+		t.Fatalf("得到 %v", got)
+	}
+	for _, it := range p.Items {
+		if it.Rel == "原圖 (1).jpg" && it.KeepRel != "相簿/原圖.jpg" && it.KeepRel != "硬連結.jpg" {
+			t.Errorf("保留的是 %q", it.KeepRel)
+		}
+	}
+}
+
+func TestClean保留最像正本的(t *testing.T) {
+	d := t.TempDir()
+	data := strings.Repeat("x", 20<<10)
+	now := time.Now()
+	// 複本比正本舊時，仍以檔名判斷
+	for i, n := range []string{"報告 copy.pdf", "報告 副本.pdf", "報告 2.pdf", "報告.pdf"} {
+		put(t, filepath.Join(d, n), data)
+		ts := now.Add(time.Duration(i-10) * time.Hour)
+		if err := os.Chtimes(filepath.Join(d, n), ts, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := Clean(context.Background(), d, "", now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Items) != 3 {
+		t.Fatalf("得到 %d 個", len(p.Items))
+	}
+	for _, it := range p.Items {
+		if it.KeepRel != "報告.pdf" {
+			t.Errorf("%s 的正本是 %q", it.Rel, it.KeepRel)
+		}
+	}
+}
+
+func TestClean可以取消(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	d := t.TempDir()
+	put(t, filepath.Join(d, "a"), "1")
+	if _, err := Clean(ctx, d, "", time.Now(), nil); err == nil {
+		t.Fatal("取消後應該回傳錯誤")
+	}
+}

@@ -1,0 +1,249 @@
+// Package plan 產生整理提案。這裡只讀不寫，真正搬檔案在 mover。
+package plan
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
+
+	"baizigui/internal/fsx"
+	"baizigui/internal/kind"
+)
+
+// MaxItems 是一次提案最多處理的檔案數。
+const MaxItems = 3000
+
+// Hold 是清理提案用的抽屜。檔案先放這裡，要不要刪由使用者決定。
+const Hold = "待清理"
+
+// Item 是一個可以搬動的檔案，以及產生提案當下的身分。
+type Item struct {
+	ID      int       `json:"id"`
+	Rel     string    `json:"rel"` // 相對於 Root
+	Name    string    `json:"name"`
+	Size    int64     `json:"size"`
+	Alloc   int64     `json:"alloc"`
+	Mod     time.Time `json:"mod"`
+	Kind    string    `json:"kind"`
+	Drawer  string    `json:"drawer"` // 空字串表示留在原地
+	Reason  string    `json:"reason"`
+	Source  string    `json:"source"` // rule 或 ai
+	Group   int       `json:"group,omitempty"`
+	KeepRel string    `json:"keep,omitempty"` // 重複檔案中保留的那一份
+
+	Dev, Ino uint64    `json:"-"`
+	KeepSize int64     `json:"-"`
+	KeepMod  time.Time `json:"-"`
+}
+
+// Plan 是一份提案。
+type Plan struct {
+	ID        string   `json:"id"`
+	Kind      string   `json:"kind"` // sort 或 clean
+	Root      string   `json:"root"`
+	Items     []*Item  `json:"items"`
+	Folders   []string `json:"folders"` // Root 底下既有的資料夾
+	Truncated int      `json:"truncated"`
+	Skipped   int      `json:"skipped"`
+	Notes     []string `json:"notes"`
+}
+
+// Same 判斷檔案是不是還是提案當下的那一個。
+func (it *Item) Same(fi os.FileInfo) bool {
+	st := fsx.StatOf(fi)
+	return fi.Mode().IsRegular() && fi.Size() == it.Size && fi.ModTime().Equal(it.Mod) && st.Dev == it.Dev && st.Ino == it.Ino
+}
+
+func newItem(id int, rel string, fi os.FileInfo) *Item {
+	st := fsx.StatOf(fi)
+	return &Item{
+		ID: id, Rel: rel, Name: fi.Name(), Size: fi.Size(), Alloc: st.Alloc, Mod: fi.ModTime(),
+		Kind: kind.Of(fi.Name()).String(), Source: "rule", Dev: st.Dev, Ino: st.Ino,
+	}
+}
+
+func hidden(name string) bool { return strings.HasPrefix(name, ".") || name == "Icon\r" }
+
+// Sort 為 root 直屬的散檔產生分抽屜提案。既有的子資料夾不會被動到。
+func Sort(ctx context.Context, root string) (*Plan, error) {
+	f, err := os.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	p := &Plan{Kind: "sort", Root: root, Items: []*Item{}, Folders: []string{}, Notes: []string{}}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		ents, err := f.ReadDir(256)
+		for _, e := range ents {
+			name := e.Name()
+			if hidden(name) {
+				continue
+			}
+			if e.IsDir() {
+				if !kind.IsPackage(name) {
+					p.Folders = append(p.Folders, name)
+				}
+				continue
+			}
+			if !e.Type().IsRegular() || kind.Partial(name) || !utf8.ValidString(name) {
+				p.Skipped++
+				continue
+			}
+			if len(p.Items) >= MaxItems {
+				p.Truncated++
+				continue
+			}
+			fi, err := e.Info()
+			if err != nil {
+				p.Skipped++
+				continue
+			}
+			p.Items = append(p.Items, newItem(0, name, fi))
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	sort.Strings(p.Folders)
+	sort.Slice(p.Items, func(i, j int) bool { return p.Items[i].Name < p.Items[j].Name })
+	for i, it := range p.Items {
+		it.ID = i + 1
+		d, why := kind.Suggest(it.Name)
+		it.Drawer, it.Reason = alias(d, p.Folders), why
+	}
+	p.foldSingles()
+	return p, nil
+}
+
+// 只有一個檔案就開新抽屜太浪費，先併到比較大的類別。
+var parents = map[string]string{
+	kind.DrawerSheet: kind.DrawerDoc, kind.DrawerSlide: kind.DrawerDoc, kind.DrawerBook: kind.DrawerDoc,
+	kind.DrawerReceipt: kind.DrawerDoc, kind.DrawerContract: kind.DrawerDoc,
+	kind.DrawerDesign: kind.DrawerImage, kind.DrawerShot: kind.DrawerImage,
+}
+
+// foldSingles 把落單的檔案併進上層類別；併完還是落單就留在原地。既有資料夾不受影響。
+func (p *Plan) foldSingles() {
+	count := func() map[string]int {
+		m := map[string]int{}
+		for _, it := range p.Items {
+			m[it.Drawer]++
+		}
+		return m
+	}
+	lone := func(m map[string]int, d string) bool {
+		return d != "" && m[d] == 1 && !slices.Contains(p.Folders, d)
+	}
+	m := count()
+	for _, it := range p.Items {
+		if up := parents[it.Drawer]; up != "" && lone(m, it.Drawer) {
+			it.Drawer = alias(up, p.Folders)
+		}
+	}
+	m = count()
+	for _, it := range p.Items {
+		if lone(m, it.Drawer) {
+			it.Drawer, it.Reason = "", "同類的只有這一個，先留在原地"
+		}
+	}
+}
+
+var aliases = map[string][]string{
+	kind.DrawerShot:      {"Screenshots", "Screenshot", "截圖"},
+	kind.DrawerImage:     {"Images", "Pictures", "Photos", "照片", "圖檔"},
+	kind.DrawerVideo:     {"Videos", "Movies"},
+	kind.DrawerAudio:     {"Audio", "Music", "音樂"},
+	kind.DrawerDoc:       {"Documents", "Docs"},
+	kind.DrawerSheet:     {"Spreadsheets", "Excel"},
+	kind.DrawerSlide:     {"Slides", "Presentations"},
+	kind.DrawerInstaller: {"Installers", "安裝程式"},
+	kind.DrawerArchive:   {"Archives", "Zip"},
+	kind.DrawerReceipt:   {"Invoices", "Receipts", "發票", "收據"},
+	kind.DrawerContract:  {"Contracts"},
+	kind.DrawerCode:      {"Code"},
+	kind.DrawerFont:      {"Fonts", "字體"},
+	kind.DrawerDesign:    {"Design", "設計"},
+	kind.DrawerBook:      {"Books", "eBooks"},
+}
+
+// alias 讓離線規則沿用使用者已經建好的同義資料夾，不另外開一個。
+func alias(drawer string, folders []string) string {
+	if drawer == "" {
+		return ""
+	}
+	for _, want := range append([]string{drawer}, aliases[drawer]...) {
+		for _, f := range folders {
+			if Fold(f) == Fold(want) {
+				return f
+			}
+		}
+	}
+	return drawer
+}
+
+// Fold 把名稱正規化成比對用的形式；macOS 的檔名不分大小寫，也不分組合字形式。
+func Fold(s string) string { return strings.ToLower(norm.NFC.String(s)) }
+
+// MatchFolder 若已有同名（不分大小寫）的資料夾，就回傳既有的寫法。
+func MatchFolder(name string, folders []string) string {
+	for _, f := range folders {
+		if Fold(f) == Fold(name) {
+			return f
+		}
+	}
+	return name
+}
+
+// CleanDrawer 檢查並整理抽屜名稱。抽屜只能是一層資料夾，不能藉機跳到別處。
+func CleanDrawer(name string) (string, error) {
+	if !utf8.ValidString(name) {
+		return "", errors.New("抽屜名稱含有無法辨識的字元")
+	}
+	name = strings.TrimSpace(norm.NFC.String(name))
+	if name == "" {
+		return "", errors.New("抽屜要有名稱")
+	}
+	if strings.HasPrefix(name, ".") {
+		return "", errors.New("抽屜名稱不能用句點開頭，否則會變成隱藏資料夾")
+	}
+	if strings.ContainsAny(name, "/\\:") {
+		return "", errors.New("抽屜名稱不能有 / \\ 或 :")
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == 0x200B || r == 0xFEFF {
+			return "", errors.New("抽屜名稱含有看不見的控制字元")
+		}
+	}
+	if len(name) > 120 {
+		return "", errors.New("抽屜名稱太長了")
+	}
+	if kind.IsPackage(name) {
+		return "", errors.New("抽屜名稱的結尾會讓 macOS 把它當成 App 或套件")
+	}
+	return name, nil
+}
+
+// Rel 把路徑轉成相對於 root 的寫法。
+func relTo(root, path string) string {
+	r, err := filepath.Rel(root, path)
+	if err != nil {
+		return path
+	}
+	return r
+}

@@ -1,0 +1,138 @@
+package ai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+)
+
+// compat 接 OpenAI 相容的服務：OpenAI、Gemini 相容端點、Ollama、LM Studio 等。
+type compat struct {
+	p      Profile
+	client *http.Client
+}
+
+func newCompat(p Profile) *compat {
+	p.BaseURL = strings.TrimRight(p.BaseURL, "/")
+	return &compat{p: p, client: &http.Client{
+		Timeout: 5 * time.Minute, // 本機模型可能很慢
+		// 不跟著轉址走，金鑰只會送到使用者填的那個網址。
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}
+
+func (c *compat) do(ctx context.Context, method, path string, body any, out any) (int, error) {
+	var r io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return 0, err
+		}
+		r = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.p.BaseURL+path, r)
+	if err != nil {
+		return 0, errors.New("服務網址的格式不對")
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.p.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+c.p.Key)
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		return 0, errors.New("連不上 AI 服務，請確認網址和網路")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return resp.StatusCode, statusError(resp.StatusCode)
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out); err != nil {
+		return resp.StatusCode, errors.New("AI 服務回覆的格式不對")
+	}
+	return resp.StatusCode, nil
+}
+
+func (c *compat) Complete(ctx context.Context, system, user string, schema map[string]any) (string, Usage, error) {
+	if c.p.Model == "" {
+		return "", Usage{}, errors.New("還沒有選擇型號")
+	}
+	hint, err := json.Marshal(schema)
+	if err != nil {
+		return "", Usage{}, err
+	}
+	body := map[string]any{
+		"model": c.p.Model,
+		"messages": []map[string]string{
+			{"role": "system", "content": system + "\n\n只回覆符合這個 JSON Schema 的 JSON，不要加其他文字：\n" + string(hint)},
+			{"role": "user", "content": user},
+		},
+		"response_format": map[string]any{
+			"type":        "json_schema",
+			"json_schema": map[string]any{"name": "drawers", "strict": true, "schema": schema},
+		},
+	}
+	var out struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+		Usage struct {
+			In  int64 `json:"prompt_tokens"`
+			Out int64 `json:"completion_tokens"`
+		} `json:"usage"`
+	}
+	code, err := c.do(ctx, http.MethodPost, "/chat/completions", body, &out)
+	if code == http.StatusBadRequest || code == http.StatusUnprocessableEntity {
+		delete(body, "response_format") // 有些服務不支援 json_schema，改靠提示詞
+		_, err = c.do(ctx, http.MethodPost, "/chat/completions", body, &out)
+	}
+	if err != nil {
+		return "", Usage{}, err
+	}
+	u := Usage{out.Usage.In, out.Usage.Out}
+	if len(out.Choices) == 0 {
+		return "", u, errors.New("AI 沒有回覆內容")
+	}
+	if out.Choices[0].FinishReason == "length" {
+		return "", u, errors.New("AI 的回覆太長，被截斷了")
+	}
+	return stripThink(out.Choices[0].Message.Content), u, nil
+}
+
+// stripThink 去掉部分本機模型會寫在回覆裡的思考過程。
+func stripThink(s string) string {
+	if i := strings.LastIndex(s, "</think>"); i >= 0 {
+		return s[i+len("</think>"):]
+	}
+	return s
+}
+
+func (c *compat) Models(ctx context.Context) ([]string, error) {
+	var out struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if _, err := c.do(ctx, http.MethodGet, "/models", nil, &out); err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, m := range out.Data {
+		ids = append(ids, strings.TrimPrefix(m.ID, "models/"))
+	}
+	sort.Strings(ids)
+	return ids, nil
+}

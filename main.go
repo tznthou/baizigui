@@ -1,0 +1,241 @@
+// 百子櫃：看得到空間、分得好抽屜的資料夾整理工具。
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"sync"
+	"syscall"
+	"time"
+
+	"baizigui/internal/server"
+)
+
+var version = "0.1.0"
+
+type runInfo struct {
+	Port  int    `json:"port"`
+	Token string `json:"token"`
+	PID   int    `json:"pid"`
+}
+
+func main() {
+	serve := flag.Bool("serve", false, "只啟動背景服務（App 內部使用）")
+	noOpen := flag.Bool("no-open", false, "不要自動開瀏覽器，只印出網址")
+	idle := flag.Duration("idle", 90*time.Second, "畫面關閉多久後自動結束")
+	showVersion := flag.Bool("version", false, "顯示版本")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println("百子櫃", version)
+		return
+	}
+	dir, err := dataDir()
+	if err == nil {
+		if *serve {
+			err = runServer(dir, *idle)
+		} else {
+			err = launch(dir, *noOpen, *idle)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "百子櫃沒能啟動：", err)
+		if !*serve {
+			alert(err)
+		}
+		os.Exit(1)
+	}
+}
+
+func dataDir() (string, error) {
+	if d := os.Getenv("BAIZIGUI_DATA"); d != "" {
+		return d, os.MkdirAll(d, 0o700)
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	d := filepath.Join(base, "Baizigui")
+	return d, os.MkdirAll(d, 0o700)
+}
+
+// launch 找到正在跑的服務就直接用，沒有才開一個新的，然後打開畫面並結束自己。
+func launch(dir string, noOpen bool, idle time.Duration) error {
+	url, err := entry(dir)
+	if err != nil {
+		self, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		logf, err := os.OpenFile(filepath.Join(dir, "service.log"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		defer logf.Close()
+		cmd := exec.Command(self, "-serve", "-idle", idle.String())
+		cmd.Stdout, cmd.Stderr = logf, logf
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		_ = cmd.Process.Release()
+		for i := 0; i < 100; i++ {
+			time.Sleep(50 * time.Millisecond)
+			if url, err = entry(dir); err == nil {
+				break
+			}
+		}
+		if url == "" {
+			return errors.New("背景服務沒有回應，細節在 " + logf.Name())
+		}
+	}
+	if noOpen {
+		fmt.Println(url)
+		return nil
+	}
+	return openURL(url)
+}
+
+// entry 向正在跑的服務要一個一次性的開啟網址。
+func entry(dir string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "run.json"))
+	if err != nil {
+		return "", err
+	}
+	var ri runInfo
+	if err := json.Unmarshal(b, &ri); err != nil {
+		return "", err
+	}
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/launch", ri.Port), nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("X-Baizi-Token", ri.Token)
+	c := &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+	resp, err := c.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", errors.New("服務不認得這個通行碼")
+	}
+	var out struct{ URL string }
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return "", err
+	}
+	if out.URL == "" {
+		return "", errors.New("服務沒有給網址")
+	}
+	return out.URL, nil
+}
+
+func openURL(url string) error {
+	if runtime.GOOS == "darwin" {
+		return exec.Command("/usr/bin/open", url).Run()
+	}
+	return exec.Command("xdg-open", url).Run()
+}
+
+func alert(err error) {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	const script = `on run argv
+display alert "百子櫃沒能啟動" message (item 1 of argv)
+end run`
+	_ = exec.Command("/usr/bin/osascript", "-e", script, err.Error()).Run()
+}
+
+func runServer(dir string, idle time.Duration) error {
+	debug.SetGCPercent(40) // 寧可多回收幾次，也不要多占記憶體
+	lock, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	// 連點兩下 App 可能同時開兩個服務，拿不到鎖的那個直接讓位。
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return errors.New("已經有一個百子櫃在執行")
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	if h, err := filepath.EvalSymlinks(home); err == nil {
+		home = h
+	}
+	ri := runInfo{Port: ln.Addr().(*net.TCPAddr).Port, Token: server.NewToken(), PID: os.Getpid()}
+	var once sync.Once
+	quit := make(chan struct{})
+	app, err := server.New(server.Options{
+		DataDir: dir, Home: home, Port: ri.Port, Token: ri.Token, Version: version,
+		Quit: func() { once.Do(func() { close(quit) }) },
+	})
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Handler: app, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
+
+	run := filepath.Join(dir, "run.json")
+	b, err := json.Marshal(ri)
+	if err != nil {
+		return err
+	}
+	if err := server.WriteFileAtomic(run, b); err != nil {
+		return err
+	}
+	defer os.Remove(run)
+
+	tick := time.NewTicker(min(idle/4+time.Millisecond, 10*time.Second))
+	defer tick.Stop()
+	freed := false
+	for {
+		select {
+		case err := <-serveErr:
+			return err
+		case <-ctx.Done():
+			return shutdown(srv)
+		case <-quit:
+			return shutdown(srv)
+		case <-tick.C:
+			d := app.Idle()
+			if d >= idle {
+				return shutdown(srv)
+			}
+			if d > 15*time.Second && !freed {
+				debug.FreeOSMemory()
+			}
+			freed = d > 15*time.Second
+		}
+	}
+}
+
+// shutdown 等進行中的搬動做完再結束；長連線不等。
+func shutdown(srv *http.Server) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		return srv.Close()
+	}
+	return nil
+}

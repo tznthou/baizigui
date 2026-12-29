@@ -1,0 +1,4 @@
+/dist/
+/mockup/
+*.test
+*.out
