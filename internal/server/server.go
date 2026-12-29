@@ -816,6 +816,8 @@ type settingsIn struct {
 
 	PeekOut   bool // 把內容傳給上面選的服務
 	PeekModel string
+
+	Others []settingsIn // 同一次打開設定時，也改過的其他服務
 }
 
 // merged 套用輸入值。換了服務網址卻沒給新金鑰時，舊金鑰會作廢，不會被送到新的網址。
@@ -853,6 +855,16 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	others := map[string]ai.Profile{} // 全部檢查過才存，不會只存一半
+	for _, o := range in.Others {
+		q, err := s.merged(o)
+		if err != nil {
+			fail(w, http.StatusBadRequest, o.Provider+"："+err.Error())
+			return
+		}
+		others[o.Provider] = q
+	}
+	maps.Copy(s.cfg.Profiles, others)
 	s.cfg.UseAI, s.cfg.Still, s.cfg.Provider = in.UseAI, in.Still, in.Provider
 	s.cfg.Profiles[in.Provider] = p
 	s.cfg.PeekModel, s.cfg.PeekTo = strings.TrimSpace(in.PeekModel), ""

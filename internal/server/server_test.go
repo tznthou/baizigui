@@ -273,6 +273,25 @@ func Test地圖不能走出掃描範圍(t *testing.T) {
 	}
 }
 
+func Test一次儲存好幾個服務(t *testing.T) {
+	s, _ := start(t)
+	set := func(others ...map[string]any) int {
+		return call(s, "POST", "/api/settings", map[string]any{"provider": "deepseek", "model": "d", "key": "k1", "others": others}, nil).Code
+	}
+	if c := set(map[string]any{"provider": "openai", "model": "o", "key": "k2"}, map[string]any{"provider": "gemini", "baseURL": "http://evil.com"}); c != 400 {
+		t.Fatalf("有一個不合格就該整批擋下：%d", c)
+	}
+	if s.cfg.Profiles[ai.OpenAI].Key != "" || s.cfg.Provider == "deepseek" {
+		t.Error("擋下時不該只存一半")
+	}
+	if c := set(map[string]any{"provider": "openai", "model": "o", "key": "k2"}); c != 200 {
+		t.Fatal(c)
+	}
+	if s.cfg.Provider != "deepseek" || s.cfg.Profiles["deepseek"].Key != "k1" || s.cfg.Profiles[ai.OpenAI].Key != "k2" {
+		t.Errorf("%+v", s.cfg)
+	}
+}
+
 func Test金鑰不外洩也不會送到新網址(t *testing.T) {
 	s, _ := start(t)
 	set := func(m map[string]any) *httptest.ResponseRecorder { return call(s, "POST", "/api/settings", m, nil) }

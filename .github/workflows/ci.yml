@@ -51,6 +51,9 @@ jobs:
           (cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm i --silent playwright)
           URL=$(USERPROFILE="$(cygpath -w "$H")" BAIZIGUI_DATA="$(cygpath -w "$H/data")" "dist/windows/百子櫃.exe" -no-open -idle 5m)
           NODE_PATH="$(cygpath -w "$RUNNER_TEMP/pw/node_modules")" node build/e2e/e2e.cjs "$URL" "$H" chromium shots
+          python build/e2e/seed.py "$H-2"
+          URL=$(USERPROFILE="$(cygpath -w "$H-2")" BAIZIGUI_DATA="$(cygpath -w "$H-2/data")" "dist/windows/百子櫃.exe" -no-open -idle 1m)
+          NODE_PATH="$(cygpath -w "$RUNNER_TEMP/pw/node_modules")" node build/e2e/habits.cjs "$URL" "$H-2" chromium shots
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'workflow_dispatch'
         with:
@@ -90,6 +93,9 @@ jobs:
           (mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i --silent playwright && npx playwright install webkit >/dev/null)
           URL=$(HOME="$H" BAIZIGUI_DATA="$H/data" "dist/百子櫃.app/Contents/MacOS/baizigui" -no-open -idle 5m)
           NODE_PATH=/tmp/pw/node_modules node build/e2e/e2e.cjs "$URL" "$H" webkit shots
+          python3 build/e2e/seed.py "$H-2"
+          URL=$(HOME="$H-2" BAIZIGUI_DATA="$H-2/data" "dist/百子櫃.app/Contents/MacOS/baizigui" -no-open -idle 1m)
+          NODE_PATH=/tmp/pw/node_modules node build/e2e/habits.cjs "$URL" "$H-2" webkit shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
