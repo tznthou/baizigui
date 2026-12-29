@@ -42,10 +42,17 @@
   </section>
 
   <section id="v-busy" class="view busy" hidden aria-live="polite">
-    <div class="pulls" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div id="pulls" class="pulls" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div id="flow" class="flow" aria-hidden="true" hidden>
+      <div class="heap"><span>散落的檔案</span><b></b></div>
+      <div class="cabinet"></div>
+      <canvas></canvas>
+    </div>
     <p id="busy-text"></p>
+    <p id="flow-now" class="now" aria-hidden="true" hidden></p>
     <p id="busy-sub" class="muted"></p>
     <button id="cancel" class="btn">取消</button>
+    <button id="skip" class="btn" hidden>略過動畫</button>
   </section>
 
   <section id="v-map" class="view map" hidden>
@@ -115,6 +122,7 @@
   <form id="set" method="dialog">
     <div class="dhead"><h2 id="set-title">設定</h2><button type="button" class="tool" data-close aria-label="關閉設定"><svg><use href="#i-x"/></svg></button></div>
     <label class="check"><input type="checkbox" id="s-use"><span>整理時預設請 AI 判斷</span></label>
+    <label class="check"><input type="checkbox" id="s-motion"><span>整理時播放檔案流動的動畫</span></label>
     <label for="s-provider">AI 服務</label>
     <select id="s-provider">
       <option value="anthropic">Anthropic（Claude）</option>
@@ -143,5 +151,6 @@
 </dialog>
 
 <script src="app.js" defer></script>
+<script src="flow.js" defer></script>
 </body>
 </html>
