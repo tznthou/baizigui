@@ -78,7 +78,7 @@ xattr -dr com.apple.quarantine /Applications/百子櫃.app
 
 打開後，畫面會出現在你的預設瀏覽器。
 
-1. 選「下載項目」，看看空間被誰占走。
+1. 點左邊的「下載項目」，或按「選擇資料夾」挑別的，看看空間被誰占走。不用輸入路徑。
 2. 按「看看怎麼分」，把不對的檔案拖到別的抽屜。
 3. 按下方的「收進 N 個抽屜」。不滿意就按「全部復原」。
 
@@ -209,6 +209,7 @@ flowchart LR
 |------|------|
 | Mac：打包、搬檔、復原、用 Safari 引擎走完整流程 | 在 GitHub 的 macOS 上通過 |
 | Windows：打包、搬檔、復原、用 Edge 走完整流程 | 在 GitHub 的 Windows Server 上通過 |
+| 「選擇資料夾」的系統視窗：跳在最前面、選取、取消 | 在 GitHub 的 macOS 和 Windows Server 上用真的視窗通過 |
 | Intel Mac、一般使用者的 Windows 10 和 11 電腦 | 還沒試過 |
 | 真的 OneDrive 雲端檔案、受控資料夾存取、SmartScreen 提示 | 還沒試過 |
 | 真的本機模型（Ollama 0.40 和 Qwen3-VL 2B） | 在 Linux 上跑完整個流程：看圖片、看文字、建議檔名、分抽屜。內容看得準，分抽屜不理想 |
@@ -247,6 +248,8 @@ build/package.sh           # 在 Mac 上打包到 dist/
 build/package-windows.sh   # 打包 Windows 版，任何系統都能跑
 build/smoke.sh             # 對打包好的 Mac App 做一輪操作
 python build/smoke-windows.py dist/windows/百子櫃.exe   # 同上，在 Windows 上跑
+python3 build/pick-mac.py <執行檔> <截圖資料夾>       # 打開真的選擇資料夾視窗來測，會用到鍵盤
+python build/pick-windows.py <執行檔> <截圖資料夾>    # 同上，在 Windows 上跑
 ```
 
 發布新版：改 `main.go` 的版號，合併進 `main`。GitHub Actions 會在 Mac 和 Windows 上測試、打包，全部通過才打 tag 並放到發布頁。
@@ -267,6 +270,7 @@ baizigui/
 │   ├── mover/            # 搬檔、紀錄、復原
 │   ├── fsx/              # Mac 和 Windows 的檔案差異
 │   ├── kind/             # 檔案種類
+│   ├── picker/           # 打開系統的選擇資料夾視窗
 │   └── server/           # 本機伺服器，web/ 裡是介面
 ├── build/                # 打包、打包後檢查、瀏覽器測試
 ├── design-system/        # 設計決定

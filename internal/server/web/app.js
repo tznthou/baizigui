@@ -4,7 +4,7 @@ const KINDS = { image: '圖片與設計', media: '影片與音訊', document: '�
 const PROVIDER = { anthropic: 'Claude', openai: 'OpenAI', gemini: 'Gemini', deepseek: 'DeepSeek', ollama: 'Ollama', custom: '自訂服務' };
 const VIEWS = ['home', 'busy', 'map', 'plan', 'done'];
 
-const st = { info: null, root: '', map: null, plan: null, open: null, picked: new Set(), extra: [], batch: null, abort: null, view: 'home' };
+const st = { info: null, root: '', map: null, plan: null, open: null, picked: new Set(), extra: [], batch: null, abort: null, view: 'home', back: 'home', swap: null, yielding: false };
 
 /* ---------- 通行碼 ---------- */
 // 放在這個分頁自己的 sessionStorage，不用 cookie：cookie 會一起送給 127.0.0.1 上其他連接埠的網站。
@@ -72,15 +72,31 @@ function show(v) {
 /* 長工作：顯示進度、可取消，失敗就回到原本的畫面。
    flow 有值時同時播放檔案流動的動畫，工作做完會等它播完；隨時可以略過。 */
 let jobs = 0;
-function busy(on) { for (const b of [$('open-history'), $('go').querySelector('button'), ...$('places').children]) b.disabled = on; }
-async function work(text, fn, { cancel = true, flow = null, calm = false } = {}) {
+function busy(on, swap) {
+  $('open-history').disabled = on;
+  for (const b of [$('pick'), $('go').querySelector('button'), ...$('places').children]) b.disabled = on && !swap;
+}
+// 還在讀資料夾時又選了別的：停掉手上這個，換成新的。其他工作不能中途換，回傳 false。
+async function takeOver() {
+  if (!st.abort) return true;
+  if (!st.swap) return false;
+  st.yielding = true;
+  st.abort.abort();
+  await st.swap;
+  return true;
+}
+async function work(text, fn, { cancel = true, flow = null, calm = false, swap = false, sub = '' } = {}) {
   if (st.abort) return null;
   stopRefresh();
-  const back = st.view === 'busy' ? 'home' : st.view;
+  // 還停在等待畫面，表示是從上一件換過來的，要回去的地方不變
+  const back = st.back = st.view === 'busy' ? st.back : st.view;
+  let over;
+  st.swap = swap ? new Promise((f) => { over = f; }) : null;
+  st.yielding = false;
   const job = `${Date.now()}-${++jobs}`;
   $('toast').hidden = true;
   $('busy-text').textContent = text;
-  $('busy-sub').textContent = '';
+  $('busy-sub').textContent = sub;
   $('cancel').hidden = !cancel;
   $('skip').hidden = true;
   $('enough').hidden = true;
@@ -90,7 +106,7 @@ async function work(text, fn, { cancel = true, flow = null, calm = false } = {})
   $('flow-now').hidden = !flow;
   st.abort = new AbortController();
   // 很快就做完的，不要閃一下等待畫面
-  const cover = () => { busy(true); show('busy'); };
+  const cover = () => { busy(true, swap); show('busy'); };
   const soon = calm ? setTimeout(cover, 150) : cover();
   if (flow) Flow.open({ ...flow, still: st.info.settings.still });
   let seen = 0, asking = null, first = null;
@@ -137,35 +153,52 @@ async function work(text, fn, { cancel = true, flow = null, calm = false } = {})
     return r;
   } catch (e) {
     clearTimeout(soon);
-    show(back);
+    if (!st.yielding) show(back);
     if (e.name !== 'AbortError') toast(e.message);
     return null;
   } finally {
     clearTimeout(soon);
     clearInterval(timer);
     if (flow) Flow.close();
-    st.abort = null;
+    st.abort = st.swap = null;
     busy(false);
+    over?.();
     if (st.view === 'map') refresh();
   }
 }
 $('skip').onclick = () => Flow.skip();
-$('cancel').onclick = () => st.abort && st.abort.abort();
+$('cancel').onclick = () => { if (st.abort) st.abort.abort(); else { turn++; show(st.back); } };
 
 /* ---------- 空間圖 ---------- */
 let turn = 0;
 async function openFolder(path) {
   const mine = ++turn;
+  if (!await takeOver() || mine !== turn) return;
   stopRefresh();
   // 看過的先拿上次的結果來顯示，再到背景更新
   let m = await api('map?cached=1&path=' + encodeURIComponent(path)).catch(() => null);
   if (mine !== turn || st.abort) return;
-  if (!m || !m.tiles) m = await work('正在看這個資料夾', (s, job) => api('scan', { path }, s, job), { calm: true });
-  if (!m) return;
+  const name = path.trim().split(st.info.sep).filter(Boolean).pop() || path;
+  if (!m || !m.tiles) m = await work(`正在看「${vis(name)}」`, (s, job) => api('scan', { path }, s, job), { calm: true, swap: true });
+  if (!m || mine !== turn) return;
   st.root = m.path; st.stale = !!m.stale;
   setMap(m);
   show('map');
 }
+// 用系統的選擇視窗挑，不用知道路徑怎麼寫
+async function chooseFolder() {
+  const mine = ++turn, from = document.activeElement;
+  if (!await takeOver() || mine !== turn) return;
+  const r = await work('在跳出來的視窗裡選一個資料夾', async (s, job) => {
+    const a = await api('pick', { path: st.map ? st.map.path : '' }, s, job);
+    if (a.error) throw new Error(a.error);
+    return a;
+  }, { sub: '沒看到的話，它可能被別的視窗蓋住了。' });
+  if (r && r.path) { openFolder(r.path); return; }
+  if (r) show(st.back);
+  from.focus();
+}
+$('pick').onclick = $('pick-home').onclick = chooseFolder;
 let live = null, slow = 0;
 function stopRefresh() { if (live) live.abort(); live = null; clearTimeout(slow); $('fresh').hidden = true; }
 async function refresh() {
@@ -189,6 +222,7 @@ async function refresh() {
 }
 async function enter(path) {
   const mine = ++turn;
+  if (!await takeOver() || mine !== turn) return;
   try {
     const m = await api('map?path=' + encodeURIComponent(path));
     if (mine !== turn || st.view !== 'map') return; // 等的時候已經點了別的
@@ -708,7 +742,7 @@ for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => b.c
 /* ---------- 開始 ---------- */
 $('path').addEventListener('input', () => { $('path').dataset.typed = ''; });
 $('path').addEventListener('blur', () => { delete $('path').dataset.typed; });
-$('go').onsubmit = (e) => { e.preventDefault(); if (!st.abort && $('path').value.trim()) { delete $('path').dataset.typed; openFolder($('path').value); } };
+$('go').onsubmit = (e) => { e.preventDefault(); if ($('path').value.trim()) { delete $('path').dataset.typed; openFolder($('path').value); } };
 let gone = false;
 $('quit').onclick = async () => {
   try { await api('quit', {}); gone = true; document.body.replaceChildren(el('div', { class: 'done', style: 'flex:1' }, el('div', { class: 'donebox' }, el('h2', {}, '百子櫃已經結束'), el('p', {}, '記憶體已經還給電腦了，這個分頁可以關掉。')))); } catch (e) { toast(e.message); }
@@ -716,9 +750,8 @@ $('quit').onclick = async () => {
 (async () => {
   $('v-home').querySelector('.deco').append(...['相片', '發票', '講義', '截圖', '合約', '影片', '安裝檔', '設計稿', '其他'].map((t) => el('div', { class: 'drawer' }, el('span', { class: 'tag' }, t))));
   try { await redeem(); st.info = await api('state'); } catch (e) { toast(e.message); return; }
-  if (onWin()) $('path').placeholder = `輸入資料夾路徑，例如 ${st.info.home}\\Downloads`;
   $('pref').value = st.info.settings.preference || '';
-  $('places').replaceChildren(...st.info.places.map((p) => { const b = el('button', { onclick: () => st.abort || openFolder(p.path) }, p.name); b.dataset.path = p.path; return b; }));
+  $('places').replaceChildren(...st.info.places.map((p) => { const b = el('button', { onclick: () => openFolder(p.path) }, p.name); b.dataset.path = p.path; return b; }));
   syncAI();
   watch();
 })();
