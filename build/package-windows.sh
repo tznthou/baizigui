@@ -2,7 +2,7 @@
 # 打包 Windows 版，在任何系統上都能跑。產出 dist/windows/百子櫃.exe 和 dist/baizigui-windows.zip
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION="${VERSION:-0.3.1}"
+VERSION="${VERSION:-0.3.2}"
 OUT="dist/windows"
 RES="$PWD/rsrc_windows_amd64.syso"
 rm -rf "$OUT" dist/baizigui-windows.zip && mkdir -p "$OUT"

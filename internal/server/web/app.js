@@ -43,6 +43,8 @@ function size(b) {
 }
 const num = (n) => n.toLocaleString('zh-TW');
 function toast(msg) { $('toast-text').textContent = vis(msg); $('toast').hidden = false; }
+// 用注音這類輸入法時，Enter 是在選字。Safari 選完字才送 Enter，要靠 229 分辨。
+const isEnter = (e) => e.key === 'Enter' && !e.isComposing && e.keyCode !== 229;
 $('toast-x').onclick = () => { $('toast').hidden = true; };
 
 async function api(path, body, signal, job = '') {
@@ -70,6 +72,7 @@ function show(v) {
 /* 長工作：顯示進度、可取消，失敗就回到原本的畫面。
    flow 有值時同時播放檔案流動的動畫，工作做完會等它播完；隨時可以略過。 */
 let jobs = 0;
+function busy(on) { for (const b of [$('open-history'), $('go').querySelector('button'), ...$('places').children]) b.disabled = on; }
 async function work(text, fn, { cancel = true, flow = null } = {}) {
   const back = st.view === 'busy' ? 'home' : st.view;
   const job = `${Date.now()}-${++jobs}`;
@@ -84,6 +87,7 @@ async function work(text, fn, { cancel = true, flow = null } = {}) {
   $('pulls').hidden = !!flow;
   $('flow-now').hidden = !flow;
   st.abort = new AbortController();
+  busy(true);
   show('busy');
   if (flow) Flow.open({ ...flow, still: st.info.settings.still });
   let seen = 0, asking = null, first = null;
@@ -136,6 +140,7 @@ async function work(text, fn, { cancel = true, flow = null } = {}) {
     clearInterval(timer);
     if (flow) Flow.close();
     st.abort = null;
+    busy(false);
   }
 }
 $('skip').onclick = () => Flow.skip();
@@ -316,7 +321,26 @@ function groups() {
 const title = (n) => (n === STAY ? '留在原地' : n);
 const fold = (s) => s.normalize('NFC').toLowerCase();
 
+// 名稱欄位在滑鼠按下去的瞬間就會收到 change。這時重畫，正要點的按鈕會被換掉，那一下就白點了，
+// 所以等滑鼠放開再畫。
+let held = false, late = false;
+addEventListener('pointerdown', () => { held = true; }, true);
+addEventListener('keydown', () => { held = false; }, true);
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { held = false; if (late) setTimeout(() => late && drawPlan()); }, true);
+function redraw() { if (held) late = true; else drawPlan(); }
+// 重畫會換掉所有按鈕。記住鍵盤停在哪裡，畫完放回去。
+function holdFocus() {
+  const a = document.activeElement, id = a.closest('.file')?.querySelector('input[type=checkbox]')?.value;
+  const part = ['.idea button', '.newname', 'input[type=checkbox]'].find((s) => a.matches(s));
+  if (a.closest('#cabinet') && a.dataset.drawer !== undefined) { const d = a.dataset.drawer; return () => [...$('cabinet').children].find((b) => b.dataset.drawer === d); }
+  if (id && part) return () => [...document.querySelectorAll('.file')].find((f) => f.querySelector('input[type=checkbox]')?.value === id)?.querySelector(part);
+  if (a.closest('.trayhead')) return () => document.querySelector('.trayhead select:enabled, .trayhead input[type=checkbox]');
+  return () => null;
+}
+
 function drawPlan() {
+  late = false;
+  const back = holdFocus();
   const gs = groups(), clean = st.plan.kind === 'clean';
   if (!gs.some((g) => g.name === st.open)) st.open = gs[0].name;
   const moving = st.plan.items.filter((i) => i.drawer !== STAY), named = st.plan.items.filter((i) => i.rename).length, bytes = moving.reduce((s, i) => s + i.alloc, 0);
@@ -324,12 +348,12 @@ function drawPlan() {
   $('plan-sub').textContent = clean ? `會先移到「待清理」，不會刪除。確認用不到後，由你在${onWin() ? '檔案總管' : ' Finder '}刪掉。` : '點抽屜看內容，把檔案拖到別的抽屜就能改。';
   $('cabinet').replaceChildren(...gs.map((g) => {
     const isNew = g.name !== STAY && !st.plan.folders.includes(g.name) && !clean;
-    const b = el('button', { class: 'drawer' + (g.name === STAY ? ' stay' : ''), 'aria-pressed': String(g.name === st.open), title: title(g.name), onclick: () => { st.open = g.name; st.picked.clear(); drawPlan(); } },
+    const b = el('button', { class: 'drawer' + (g.name === STAY ? ' stay' : ''), 'aria-pressed': String(g.name === st.open), title: title(g.name), onclick: () => { st.open = b.dataset.drawer; st.picked.clear(); drawPlan(); } },
       el('span', { class: 'tag' }, title(g.name)), el('span', { class: 'num' }, `${num(g.items.length)} 個・${size(g.bytes)}`), isNew ? el('span', { class: 'new' }, '新抽屜') : null);
     b.dataset.drawer = g.name;
     b.addEventListener('dragover', (e) => { e.preventDefault(); b.classList.add('over'); });
     b.addEventListener('dragleave', () => b.classList.remove('over'));
-    b.addEventListener('drop', (e) => { e.preventDefault(); b.classList.remove('over'); moveTo(dragIds(e), g.name); });
+    b.addEventListener('drop', (e) => { e.preventDefault(); b.classList.remove('over'); moveTo(dragIds(e), b.dataset.drawer); });
     return b;
   }), ...(clean ? [] : [el('button', { class: 'drawer add', onclick: addDrawer }, '＋ 加一個抽屜')]));
   drawTray(gs.find((g) => g.name === st.open));
@@ -341,6 +365,7 @@ function drawPlan() {
   $('bar-text').textContent = moving.length ? (clean ? `會移動 ${num(moving.length)} 個檔案，刪掉後最多騰出 ${size(bytes)}。` : `會移動 ${num(moving.length)} 個檔案${named ? `，改 ${num(named)} 個檔名` : ''}，其他留在原地。搬完可以復原。`) : named ? `會改 ${num(named)} 個檔名，檔案留在原地。改完可以復原。` : '目前沒有要移動的檔案。';
   $('apply').textContent = clean ? '移到待清理' : n ? `收進 ${num(n)} 個抽屜` : named ? '改檔名' : '收進抽屜';
   $('apply').disabled = !moving.length && !named;
+  back()?.focus({ preventScroll: true });
 }
 function dragIds(e) { return e.dataTransfer.getData('text/plain').split(',').map(Number).filter(Boolean); }
 function moveTo(ids, drawer) {
@@ -353,10 +378,16 @@ function moveTo(ids, drawer) {
 const extOf = (n) => { const i = n.lastIndexOf('.'); return i > 0 ? n.slice(i) : ''; };
 function take(items, yes) {
   for (const it of items) { if (!yes) it.rename = ''; else if (it.suggest && !it.rename) it.rename = it.suggest; }
-  const at = document.querySelector('.files')?.scrollTop;
-  drawPlan();
-  const list = document.querySelector('.files');
-  if (list && at) list.scrollTop = at;
+  redraw();
+}
+// 名稱不合格時留著打的字讓人改，並標記起來；還沒改好就不能往下搬
+function flag(box, bad) {
+  if (bad) { box.setAttribute('aria-invalid', 'true'); box.dataset.why = bad; toast(bad); } else box.removeAttribute('aria-invalid');
+}
+function commit(e, then) {
+  if (!isEnter(e)) return;
+  e.target.blur();
+  if (e.target.getAttribute('aria-invalid')) e.target.focus(); else then?.();
 }
 // 回傳可以用的檔名，或說明哪裡不行。伺服器搬的時候還會再檢查一次。
 function checkFile(stem, old) {
@@ -376,10 +407,11 @@ function naming(it, li) {
   const box = el('input', { class: 'newname', value: ext ? it.rename.slice(0, -ext.length) : it.rename, 'aria-label': `${it.name} 的新檔名`, maxlength: '80',
     // 在框裡選字時不要變成拖動整列
     onfocus: () => { li().draggable = false; }, onblur: () => { li().draggable = true; },
-    onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) e.target.blur(); },
+    onkeydown: commit,
     onchange: (e) => {
       const [n, bad] = checkFile(e.target.value, it.name);
-      if (bad) { toast(bad); e.target.value = ext ? it.rename.slice(0, -ext.length) : it.rename; return; }
+      flag(e.target, bad);
+      if (bad) return;
       if (fold(n) === fold(it.name)) { take([it], false); return; }
       it.rename = n;
     } });
@@ -403,14 +435,16 @@ function addDrawer() {
   const i = document.querySelector('.trayhead input.name');
   if (i) { i.focus(); i.select(); }
 }
-function rename(from, raw) {
-  const [to, bad] = checkName(raw, from);
-  if (bad) { toast(bad); drawPlan(); return; }
+function rename(from, box) {
+  const [to, bad] = checkName(box.value, from);
+  flag(box, bad);
+  if (bad) return;
   if (to === from) return;
   for (const it of st.plan.items) if (it.drawer === from) it.drawer = to;
   st.extra = st.extra.map((x) => (x === from ? to : x));
-  st.open = to;
-  drawPlan();
+  for (const b of $('cabinet').children) if (b.dataset.drawer === from) b.dataset.drawer = to;
+  st.open = tray.name = to;
+  redraw();
 }
 
 /* 縮圖捲到才載，一次兩張：瀏覽器對同一主機的連線有限，不能讓縮圖把其他操作擋在後面 */
@@ -442,7 +476,13 @@ const thumbs = {
 };
 
 const PAGE = 120;
+const tray = { plan: null, name: '', shown: 0 };
 function drawTray(g) {
+  // 還是同一格的話，清單要停在原來的位置，已經載好的縮圖也接著用
+  const old = document.querySelector('.files'), same = !!old && tray.plan === st.plan && tray.name === g.name;
+  const at = same ? old.scrollTop : 0, first = same ? Math.max(PAGE, tray.shown) : PAGE, pics = new Map();
+  if (same) for (const f of old.querySelectorAll('.file')) if (f.querySelector('.pic img')) pics.set(Number(f.querySelector('input[type=checkbox]').value), f.querySelector('.pic'));
+  tray.plan = st.plan; tray.name = g.name;
   thumbs.reset();
   const clean = st.plan.kind === 'clean';
   const others = [...new Set([...groups().map((x) => x.name), ...(clean ? [] : st.plan.folders)])].filter((n) => n !== g.name);
@@ -460,12 +500,12 @@ function drawTray(g) {
   };
   const lock = g.name === STAY || clean;
   const name = lock ? el('h3', {}, title(g.name))
-    : el('input', { class: 'name', value: g.name, 'aria-label': '抽屜名稱', maxlength: '40', onchange: (e) => rename(g.name, e.target.value), onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) e.target.blur(); } });
+    : el('input', { class: 'name', value: g.name, 'aria-label': '抽屜名稱', maxlength: '40', onchange: (e) => rename(g.name, e.target), onkeydown: (e) => commit(e, () => $('cabinet').querySelector('[aria-pressed=true]')?.focus()) });
   const drop = lock || !g.items.length ? null : el('button', { class: 'btn', onclick: () => moveTo(g.items.map((i) => i.id), STAY) }, '這格不收');
   const row = (it) => {
     const ext = it.name.includes('.') ? it.name.split('.').pop().slice(0, 5).toUpperCase() : '檔案';
-    const pic = el('div', { class: 'pic k-' + it.kind }, ext);
-    if (it.kind === 'image' || (onMac() && it.kind !== 'archive' && it.kind !== 'other')) {
+    const pic = pics.get(it.id) || el('div', { class: 'pic k-' + it.kind }, ext);
+    if (!pics.has(it.id) && (it.kind === 'image' || (onMac() && it.kind !== 'archive' && it.kind !== 'other'))) {
       pic.dataset.src = `/api/thumb?plan=${st.plan.id}&id=${it.id}`;
       thumbs.see.observe(pic);
     }
@@ -476,20 +516,23 @@ function drawTray(g) {
     return li;
   };
   let shown = 0;
-  const more = () => {
-    const part = g.items.slice(shown, shown + PAGE);
-    shown += part.length;
+  const more = (n) => {
+    const part = g.items.slice(shown, shown + n);
+    shown += part.length; tray.shown = shown;
     list.querySelector('.more')?.remove();
     list.append(...part.map(row));
-    if (shown < g.items.length) list.append(el('li', { class: 'more file' }, el('button', { class: 'btn', style: 'grid-column:1/-1', onclick: more }, `再看 ${num(Math.min(PAGE, g.items.length - shown))} 個`)));
+    if (shown < g.items.length) list.append(el('li', { class: 'more file' }, el('button', { class: 'btn', style: 'grid-column:1/-1', onclick: () => more(PAGE) }, `再看 ${num(Math.min(PAGE, g.items.length - shown))} 個`)));
     sync();
   };
   const body = g.items.length ? list : el('div', { class: 'empty' }, el('p', {}, g.name === STAY ? '每個檔案都有抽屜了。' : '這格還是空的，把檔案拖進來。'));
   $('tray').replaceChildren(el('div', { class: 'trayhead' }, el('div', { class: 'row' }, name, drop), g.items.length ? el('div', { class: 'row' }, el('label', { class: 'check' }, all, cnt), sel) : null), body);
-  if (g.items.length) more();
+  if (g.items.length) more(first);
+  list.scrollTop = at;
 }
 
 $('apply').onclick = async () => {
+  const wrong = $('tray').querySelector('[aria-invalid]');
+  if (wrong) { wrong.focus(); toast(wrong.dataset.why); return; }
   const moves = st.plan.items.filter((i) => i.drawer !== STAY || i.rename).map((i) => ({ id: i.id, drawer: i.drawer, name: i.rename || '' }));
   const kind = st.plan.kind;
   const r = await work('正在收進抽屜', (_, job) => api('apply', { plan: st.plan.id, moves }, undefined, job), { cancel: false, flow: {} });
@@ -523,14 +566,23 @@ $('open-history').onclick = async () => {
 };
 
 /* ---------- 設定 ---------- */
+// drafts 記住每個服務打到一半的內容，切去看別的服務再回來還在，儲存時一起存。
+// rev 用來丟掉過期的回覆：等清單或測試的時候，欄位已經改掉了。
+let drafts = {}, cur = '';
+const rev = { service: 0, any: 0 };
+function stash() {
+  const { baseURL, model, key, clearKey } = form(), f = st.info.settings.profiles[cur];
+  if (baseURL !== f.baseURL || model !== f.model || key || clearKey) drafts[cur] = { provider: cur, baseURL, model, key, clearKey }; else delete drafts[cur];
+}
 function fillSettings(p) {
-  const s = st.info.settings, f = s.profiles[p];
+  const s = st.info.settings, f = s.profiles[p], d = drafts[p] || { ...f, key: '', clearKey: false };
+  cur = p; rev.service++; rev.any++;
   $('s-provider').value = p;
   $('s-base-row').hidden = p === 'anthropic';
-  $('s-base').value = f.baseURL; $('s-model').value = f.model; $('s-key').value = '';
+  $('s-base').value = d.baseURL; $('s-model').value = d.model; $('s-key').value = d.key;
   $('s-key').placeholder = f.hasKey ? '已存好，留空就沿用' : '';
   $('s-key-hint').textContent = p === 'anthropic' ? '用 ant auth login 登入過的話可以留空。金鑰只存在這台電腦。' : p === 'ollama' ? '本機模型通常不用填。' : p === 'deepseek' ? '金鑰只存在這台電腦。檔名會送到 DeepSeek，他們的隱私政策說資料存放在中國。' : '金鑰只存在這台電腦。換了服務網址就要重新填。';
-  $('s-clear').checked = false; $('s-clear-row').hidden = !f.hasKey;
+  $('s-clear').checked = d.clearKey; $('s-clear-row').hidden = !f.hasKey;
   unpick('s-model'); fillPeek(p); say('');
 }
 // 型號欄位平常可以自己打字，拿到清單後換成選單。
@@ -566,39 +618,53 @@ function syncPeek() {
   $('peek-set').hidden = !on || !!out || !!s.peekModel;
 }
 $('use-peek').onchange = syncPeek;
-function syncAI() {
+// 從設定回來時，畫面上已經勾好的要留著；只有剛在設定裡改過預設值才跟著變
+function syncAI(was) {
   const s = st.info.settings;
-  $('use-ai').checked = s.useAI; $('ai-more').hidden = !s.useAI;
-  $('use-peek').checked = s.peek; syncPeek();
+  if (!was || was.useAI !== s.useAI) $('use-ai').checked = s.useAI;
+  if (!was) $('use-peek').checked = s.peek;
+  $('ai-more').hidden = !$('use-ai').checked; syncPeek();
   $('ai-name').textContent = s.profiles[s.provider].model || PROVIDER[s.provider];
 }
-$('open-settings').onclick = () => { $('s-use').checked = st.info.settings.useAI; $('s-motion').checked = !st.info.settings.still; $('s-peek-model').value = st.info.settings.peekModel; unpick('s-peek-model'); fillSettings(st.info.settings.provider); $('d-settings').showModal(); };
+$('open-settings').onclick = () => { drafts = {}; $('s-use').checked = st.info.settings.useAI; $('s-motion').checked = !st.info.settings.still; $('s-peek-model').value = st.info.settings.peekModel; unpick('s-peek-model'); fillSettings(st.info.settings.provider); $('d-settings').showModal(); };
 $('peek-set').onclick = () => { $('open-settings').click(); $('s-peek-model').focus(); };
-$('s-provider').onchange = (e) => fillSettings(e.target.value);
+$('s-provider').onchange = (e) => { stash(); fillSettings(e.target.value); };
+// 內容一改，「連線成功」就不算數；換了網址或金鑰，原本那份型號清單也不算數
+for (const id of ['s-base', 's-key', 's-clear', 's-model', 's-model-pick', 's-peek-model', 's-peek-model-pick']) $(id).addEventListener('input', () => {
+  rev.any++; say('');
+  if (['s-base', 's-key', 's-clear'].includes(id)) { rev.service++; unpick('s-model'); }
+});
 $('use-ai').onchange = (e) => { $('ai-more').hidden = !e.target.checked; };
-async function tryAI(btn, fn) {
+async function tryAI(btn, kind, fn) {
+  const mine = rev[kind], fresh = () => mine === rev[kind];
   btn.disabled = true; say('連線中…');
-  try { await fn(); } catch (e) { say(e.message, true); } finally { btn.disabled = false; }
+  try { await fn(fresh); } catch (e) { if (fresh()) say(e.message, true); } finally { btn.disabled = false; }
 }
-$('s-list').onclick = (e) => tryAI(e.currentTarget, async () => {
+$('s-list').onclick = (e) => tryAI(e.currentTarget, 'service', async (fresh) => {
   const m = await api('models', form()) || [];
+  if (!fresh()) return;
   if (m.length) pick('s-model', m); else unpick('s-model');
   say(m.length ? `有 ${num(m.length)} 個型號，在「型號」的選單裡挑。` : '這個服務沒有列出型號，請自己填。');
 });
-$('s-test').onclick = (e) => tryAI(e.currentTarget, async () => { await api('test', form()); say('連線成功，可以用。'); });
-$('s-peek-test').onclick = (e) => tryAI(e.currentTarget, async () => {
+$('s-test').onclick = (e) => tryAI(e.currentTarget, 'any', async (fresh) => { await api('test', form()); if (fresh()) say('連線成功，可以用。'); });
+$('s-peek-test').onclick = (e) => tryAI(e.currentTarget, 'any', async (fresh) => {
   const model = $('s-peek-model').value.trim(), base = st.info.settings.profiles.ollama.baseURL;
   if ($('s-peek-model-pick').hidden || !model) {
     const m = await api('models', { provider: 'ollama', baseURL: base }).catch(() => []) || [];
+    if (!fresh()) return;
     if (m.length) pick('s-peek-model', m);
     if (!model) { say(m.length ? `Ollama 裡有 ${num(m.length)} 個型號，在選單裡挑。` : '連不上這台電腦的 Ollama，或裡面還沒有型號。', !m.length); return; }
   }
   const r = await api('eyes', { model });
+  if (!fresh()) return;
   say(r.vision ? '可以用，圖片和文字都看得懂，內容不會離開這台電腦。' : '可以用，但只看得懂文字，圖片會照檔名分。');
 });
 $('set').onsubmit = async (e) => {
   e.preventDefault();
-  try { st.info.settings = await api('settings', form()); syncAI(); $('d-settings').close(); } catch (err) { say(err.message, true); }
+  const was = st.info.settings;
+  stash();
+  const others = Object.values(drafts).filter((d) => d.provider !== cur);
+  try { st.info.settings = await api('settings', { ...form(), others }); syncAI(was); $('d-settings').close(); } catch (err) { say(err.message, true); }
 };
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => b.closest('dialog').close();
 

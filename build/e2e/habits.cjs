@@ -1,0 +1,64 @@
+// 照真的使用習慣操作：欄位已經有值、清單很長、改到一半去別的地方、視窗很小、只用鍵盤、用注音輸入。
+// e2e.cjs 走的是順順的一條路，這裡專門走岔路。用法：node habits.cjs <網址> <假家目錄> <瀏覽器> <截圖資料夾>
+const pw=require('playwright'),fs=require('fs');const win=process.platform==='win32',eng=process.argv[4]||'chromium',H=process.argv[3],out=process.argv[5]||'.';
+const ok=(c,m)=>{console.log((c?'ok   ':'FAIL ')+m);if(!c)process.exitCode=1};
+const D=H+'/Many';fs.mkdirSync(D,{recursive:true});
+for(let i=0;i<300;i++)fs.writeFileSync(`${D}/IMG_${4210+i}.txt`,'第 '+i+' 份\n');
+for(let i=0;i<40;i++)fs.writeFileSync(`${D}/發票 ${i} ${'很長的檔名'.repeat(i%8)}.pdf`,'x'+i);
+for(let i=0;i<30;i++)fs.mkdirSync(`${D}/既有資料夾 ${i}`,{recursive:true});
+(async()=>{const b=await pw[eng].launch(win?{channel:'msedge'}:{});const c=await b.newContext({viewport:{width:1360,height:820}});const p=await c.newPage();p.setDefaultTimeout(8000);
+const errs=[];p.on('pageerror',e=>errs.push(e.message));
+const step=async(name,f)=>{try{await f()}catch(e){ok(false,name+'：'+e.message.split('\n')[0]);await p.screenshot({path:`${out}/h-fail.png`}).catch(()=>{});if(await p.isVisible('#d-settings'))await p.keyboard.press('Escape')}};
+const shot=n=>p.screenshot({path:`${out}/h-${n}.png`});
+const visible=s=>p.evaluate(s=>{const e=document.querySelector(s);if(!e)return false;const r=e.getBoundingClientRect(),t=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!t&&(e===t||e.contains(t))},s);
+const open=async()=>{await p.fill('#path','~/Many');await p.press('#path','Enter');await p.waitForSelector('#do-plan:not([disabled])')};
+const settings=async()=>{await p.click('#open-settings');await p.waitForSelector('#d-settings[open]')};
+const save=async()=>{await p.click('#set button[type=submit]');await p.waitForSelector('#d-settings:not([open])',{state:'attached'})};
+await p.goto(process.argv[2]);await p.waitForSelector('#places button');
+
+await step('設定到一半',async()=>{await settings();
+  await p.selectOption('#s-provider','openai');await p.fill('#s-key','sk-typed');await p.selectOption('#s-provider','gemini');ok(await p.inputValue('#s-key')==='','換服務不會把金鑰帶到別家');await p.selectOption('#s-provider','openai');ok(await p.inputValue('#s-key')==='sk-typed','切去看別的服務再回來，打好的金鑰還在');
+  await p.keyboard.press('Escape');await settings();await p.selectOption('#s-provider','openai');ok(await p.inputValue('#s-key')==='','沒儲存就關掉，下次打開是原本的設定');
+  await p.selectOption('#s-provider','custom');await p.fill('#s-base','http://127.0.0.1:9911/slow/v1');await p.click('#s-list');await p.selectOption('#s-provider','deepseek');await p.waitForTimeout(2200);
+  ok(await p.isVisible('#s-model')&&!(await p.textContent('#s-msg')).includes('2 個'),'換了服務，晚到的清單不會塞進來');
+  await p.selectOption('#s-provider','custom');await p.fill('#s-base','http://127.0.0.1:9911/many/v1');await p.click('#s-list');await p.waitForSelector('#s-model-pick:not([hidden])');await shot('long');
+  ok(await p.evaluate(()=>{const d=document.querySelector('#d-settings'),l=document.querySelector('#s-list').getBoundingClientRect();return d.scrollWidth<=d.clientWidth&&l.right<=d.getBoundingClientRect().right-10}),'60 個很長的型號不會撐破視窗');
+  await p.fill('#s-base','http://127.0.0.1:9911/v1');await p.click('#s-list');await p.waitForFunction(()=>document.querySelector('#s-msg').textContent.includes('2 個'));await p.selectOption('#s-model-pick','fake-1');await p.click('#s-test');await p.waitForFunction(()=>document.querySelector('#s-msg').textContent.includes('成功'));
+  await p.fill('#s-key','changed');ok(!(await p.textContent('#s-msg')).includes('成功'),'改了金鑰，「連線成功」就不能還留著');await p.fill('#s-key','');
+  await p.setViewportSize({width:1000,height:480});await p.evaluate(()=>document.querySelector('#d-settings').scrollTop=9999);ok(await visible('#d-settings [data-close]'),'捲到底也看得到關閉鈕');await p.setViewportSize({width:1360,height:820});
+  await p.selectOption('#s-provider','gemini');await p.fill('#s-key','sk-gemini');await p.selectOption('#s-provider','custom');await save();await settings();await p.selectOption('#s-provider','gemini');ok((await p.getAttribute('#s-key','placeholder')).includes('已存好')&&await p.inputValue('#s-key')==='','兩家都填了金鑰，儲存時兩家都存');await p.keyboard.press('Escape')});
+
+await step('勾到一半去設定',async()=>{await open();await p.check('#use-ai');await p.check('#use-peek');await p.fill('#pref','照年份分');await p.click('#peek-set');ok(await p.evaluate(()=>document.activeElement.id==='s-peek-model'),'去設定時游標在該填的欄位');await p.fill('#s-peek-model','fake-eye');await save();
+  ok(await p.isChecked('#use-ai')&&await p.isChecked('#use-peek')&&await p.inputValue('#pref')==='照年份分','從設定回來，勾好的和填好的都還在')});
+
+await step('忙的時候',async()=>{if(!await p.isChecked('#use-ai'))await p.check('#use-ai');await p.uncheck('#use-peek');const w=p.click('#do-plan');await p.waitForSelector('#v-busy:not([hidden])');ok(await p.isDisabled('#open-history')&&await p.isDisabled('#places button')&&await p.isDisabled('#go button'),'忙的時候不能按的按鈕會變灰');await w;await p.click('#skip');await p.waitForSelector('#v-plan:not([hidden])');ok(await p.isEnabled('#open-history'),'忙完就恢復')});
+await p.click('#plan-back').catch(()=>{});await p.uncheck('#use-ai').catch(()=>{});await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');
+
+await step('很長的清單',async()=>{
+  const big=await p.evaluate(()=>st.plan.items.reduce((m,i)=>(m[i.drawer]=(m[i.drawer]||0)+1,m),{}));const name=Object.entries(big).sort((a,b)=>b[1]-a[1])[0][0];await p.click(`.drawer[data-drawer="${name}"]`);
+  await p.click('.more button');await p.click('.more button').catch(()=>{});const n=await p.locator('.file').count();
+  await p.evaluate(()=>{const l=document.querySelector('.files');l.scrollTop=l.scrollHeight*.7});const at=await p.evaluate(()=>document.querySelector('.files').scrollTop);
+  const id=await p.evaluate(()=>{const l=document.querySelector('.files').getBoundingClientRect();return [...document.querySelectorAll('.file input[type=checkbox]')].find(x=>x.getBoundingClientRect().y>l.y+80).value});
+  await p.check(`.file input[value="${id}"]`);await p.selectOption('.trayhead select',{label:'既有資料夾 3'});const now=await p.evaluate(()=>document.querySelector('.files').scrollTop);
+  ok(n>=240&&Math.abs(now-at)<120,`在第 200 個附近移走一個檔案，清單停在原處 ${Math.round(at)} -> ${Math.round(now)}`);await shot('list')});
+
+await step('抽屜名稱',async()=>{
+  await p.click('.drawer.add');await p.fill('.trayhead input.name','旅行');const other=await p.evaluate(()=>[...document.querySelectorAll('.drawer[data-drawer]')].find(x=>x.getAttribute('aria-pressed')==='false').dataset.drawer);await p.click(`.drawer[data-drawer="${other}"]`);
+  ok(await p.getAttribute(`.drawer[data-drawer="${other}"]`,'aria-pressed')==='true'&&await p.locator('.drawer[data-drawer="旅行"]').count()===1,'改完名稱直接點別的抽屜，點一次就會打開');
+  await p.click('.drawer[data-drawer="旅行"]');await p.focus('.trayhead input.name');await p.evaluate(()=>{const e=new KeyboardEvent('keydown',{key:'Enter',keyCode:229,bubbles:true});document.activeElement.dispatchEvent(e)});ok(await p.evaluate(()=>document.activeElement.classList.contains('name')),'用注音選字按 Enter，游標不會跳走');
+  await p.click(`.drawer[data-drawer="${other}"]`);await p.fill('.trayhead input.name','a/b');await p.click('#apply');await p.waitForTimeout(600);ok(await p.isVisible('#v-plan')&&await p.isVisible('#toast'),'名稱不合格時，按「收進抽屜」不會照舊名稱搬下去');
+  ok(await p.inputValue('.trayhead input.name')==='a/b','打錯的名稱留著讓人改');await p.click('#toast-x').catch(()=>{});await p.fill('.trayhead input.name','帳單');await p.press('.trayhead input.name','Enter');await p.waitForSelector('.drawer[data-drawer="帳單"]');
+  await p.focus(`.drawer[data-drawer="旅行"]`);await p.keyboard.press('Enter');ok(await p.evaluate(()=>document.activeElement.dataset.drawer==='旅行'),'用鍵盤開抽屜，焦點留在那一格')});
+
+for(const [w,h] of [[1100,620],[800,600],[390,700]])await step(`${w}×${h}`,async()=>{await p.setViewportSize({width:w,height:h});await p.waitForTimeout(200);
+  const wide=()=>p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
+  ok(await wide(),`${w}×${h} 提案不用左右捲`);await p.locator('#apply').scrollIntoViewIfNeeded();ok(await visible('#apply'),`${w}×${h} 按得到「收進抽屜」`);await shot('plan-'+w);
+  if(w>900)ok(await p.evaluate(()=>document.querySelector('.files, #tray .empty').getBoundingClientRect().height>150),`${w}×${h} 檔案清單還有空間`);
+  await p.locator('#plan-back').scrollIntoViewIfNeeded();await p.click('#plan-back');ok(await wide(),`${w}×${h} 空間圖不用左右捲`);await p.locator('#do-clean').scrollIntoViewIfNeeded();ok(await visible('#do-clean'),`${w}×${h} 捲得到「找找看」`);await shot('map-'+w);
+  await p.locator('#open-settings').scrollIntoViewIfNeeded();await settings();ok(await visible('#d-settings [data-close]')&&await visible('#set button[type=submit]'),`${w}×${h} 設定的關閉和儲存都看得到`);await shot('set-'+w);await p.keyboard.press('Escape');
+  await p.locator('#do-plan').scrollIntoViewIfNeeded();await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])')});
+await p.setViewportSize({width:1000,height:480});
+
+await step('很多筆紀錄',async()=>{for(let i=0;i<9;i++){await p.click('#apply');await p.waitForSelector('#v-done:not([hidden])',{timeout:15000});await p.click('#done-undo');await p.waitForFunction(()=>document.querySelector('#done-title').textContent.includes('原位'),null,{timeout:15000});await open();await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])')}
+  await p.click('#open-history');await p.waitForSelector('#d-history[open]');ok(await p.evaluate(()=>{const d=document.querySelector('#d-history');d.scrollTop=9999;return d.scrollTop>0}),'紀錄很多時可以往下捲');ok(await visible('#d-history [data-close]'),'紀錄捲到底也看得到關閉鈕');await shot('history');await p.keyboard.press('Escape')});
+ok(errs.length===0,'沒有程式錯誤 '+errs.join('|'));await b.close()})().catch(e=>{console.error('FAIL',e.message);process.exit(1)});

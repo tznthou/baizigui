@@ -2,7 +2,10 @@
 import json,http.server,re,time
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(s,*a): pass
-    def do_GET(s): s.out({"data":[{"id":"fake-1"},{"id":"fake-2"}]})
+    # 網址帶 /many 會回很長的清單，帶 /slow 會慢半拍，用來測真的服務會有的狀況
+    def do_GET(s):
+        if '/slow' in s.path: time.sleep(1.5)
+        s.out({"data":[{"id":f"company/very-long-model-name-{i}-instruct-preview-2026-12-{i%28+1:02d}-with-extended-context"} for i in range(60)] if '/many' in s.path else [{"id":"fake-1"},{"id":"fake-2"}]})
     def do_POST(s):
         b=json.loads(s.rfile.read(int(s.headers['content-length'])))
         if s.path=='/api/show': return s.out({"capabilities":["completion","vision"]} if ':cloud' not in b['model'] else {"remote_host":"https://ollama.com"})

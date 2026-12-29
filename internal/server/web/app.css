@@ -52,7 +52,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .btn:active { transform: translateY(1px); }
 .btn.main { background: var(--lacquer); border-color: var(--lacquer); color: #fff; }
 .btn.main:hover { background: var(--lacquer-3); }
-.btn:disabled { opacity: .5; cursor: default; pointer-events: none; }
+.btn:disabled, .tool:disabled, #places button:disabled { opacity: .5; cursor: default; pointer-events: none; }
+[aria-invalid] { border-color: var(--alert) !important; outline-color: var(--alert); }
 
 input:not([type=checkbox], [type=radio]), select, textarea {
   width: 100%; padding: 8px 10px; border: 1px solid #6d8b90; border-radius: 3px; background: #fff;
@@ -239,11 +240,13 @@ td button { border: 0; background: none; padding: 0; text-align: left; text-deco
 #toast :focus-visible { outline-color: #fff; }
 
 dialog { border: 0; border-top: 6px solid var(--brass); border-radius: 3px; background: var(--porcelain); color: var(--ink); width: min(540px, 94vw); max-height: 88vh; padding: 20px 24px 24px; }
-#d-settings { scroll-padding-bottom: 120px; }
+#d-settings { scroll-padding: 70px 0 120px; }
 dialog::backdrop { background: rgb(8 32 38 / .6); }
-.dhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+/* 內容再長，關閉鈕都看得到 */
+.dhead { position: sticky; top: -20px; z-index: 1; display: flex; justify-content: space-between; align-items: center; margin: -20px -24px 6px; padding: 16px 24px 6px; background: var(--porcelain); }
 #set { display: grid; gap: 7px; }
 #set > label:not(.check), #s-base-row label { margin-top: 8px; font-weight: 500; }
+#set .row select { min-width: 0; }
 #s-msg { min-height: 1.6em; }
 /* 設定比視窗高時，結果和按鈕一直看得到 */
 #set .foot { position: sticky; bottom: -24px; margin: 6px -24px -24px; padding: 8px 24px 20px; background: var(--porcelain); border-top: 1px solid var(--line); display: grid; gap: 4px; }
