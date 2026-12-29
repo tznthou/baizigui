@@ -38,6 +38,19 @@ jobs:
           PORT=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['port'])" "$F")
           TOKEN=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['token'])" "$F")
           curl -sSf -H "X-Baizi-Token: $TOKEN" "http://127.0.0.1:$PORT/api/state" | python3 -m json.tool --no-ensure-ascii | head -30
+      - name: 用 Safari 的引擎走一遍完整流程
+        run: |
+          H="$HOME/baizigui-e2e"; mkdir -p shots
+          python3 build/e2e/seed.py "$H"
+          python3 build/e2e/fakeai.py &
+          (mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i --silent playwright && npx playwright install webkit >/dev/null)
+          URL=$(HOME="$H" BAIZIGUI_DATA="$H/data" "dist/百子櫃.app/Contents/MacOS/baizigui" -no-open -idle 5m)
+          NODE_PATH=/tmp/pw/node_modules node build/e2e/e2e.cjs "$URL" "$H" webkit shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
       - uses: actions/upload-artifact@v4
         with:
           name: baizigui-mac

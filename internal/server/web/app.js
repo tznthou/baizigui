@@ -293,8 +293,32 @@ function rename(from, raw) {
   drawPlan();
 }
 
+/* 縮圖捲到才載，一次兩張：瀏覽器對同一主機的連線有限，不能讓縮圖把其他操作擋在後面 */
+const thumbs = {
+  queue: [], busy: 0,
+  see: new IntersectionObserver((es) => {
+    for (const e of es) if (e.isIntersecting) { thumbs.see.unobserve(e.target); thumbs.queue.push(e.target); }
+    thumbs.next();
+  }, { rootMargin: '200px' }),
+  next() {
+    while (thumbs.busy < 2 && thumbs.queue.length) {
+      const pic = thumbs.queue.shift();
+      if (!pic.isConnected) continue;
+      const img = new Image();
+      img.alt = ''; img.draggable = false;
+      const end = () => { thumbs.busy--; thumbs.next(); };
+      img.onload = () => { pic.replaceChildren(img); end(); };
+      img.onerror = end;
+      thumbs.busy++;
+      img.src = pic.dataset.src;
+    }
+  },
+  reset() { thumbs.see.disconnect(); thumbs.queue = []; },
+};
+
 const PAGE = 120;
 function drawTray(g) {
+  thumbs.reset();
   const clean = st.plan.kind === 'clean';
   const others = [...new Set([...groups().map((x) => x.name), ...(clean ? [] : st.plan.folders)])].filter((n) => n !== g.name);
   const sel = el('select', { 'aria-label': '把勾選的檔案移到', onchange: (e) => { const v = e.target.value; if (v) moveTo([...st.picked], v === '-' ? STAY : v.slice(1)); } },
@@ -317,12 +341,8 @@ function drawTray(g) {
     const ext = it.name.includes('.') ? it.name.split('.').pop().slice(0, 5).toUpperCase() : '檔案';
     const pic = el('div', { class: 'pic k-' + it.kind }, ext);
     if (it.kind === 'image' || (st.info.mac && it.kind !== 'archive' && it.kind !== 'other')) {
-      const img = el('img', { loading: 'lazy', alt: '', draggable: false });
-      img.onload = () => pic.replaceChildren(img);
-      img.src = `/api/thumb?plan=${st.plan.id}&id=${it.id}`;
-      img.style.cssText = 'position:absolute;width:1px;height:1px;opacity:0';
-      img.addEventListener('load', () => { img.style.cssText = ''; });
-      pic.append(img);
+      pic.dataset.src = `/api/thumb?plan=${st.plan.id}&id=${it.id}`;
+      thumbs.see.observe(pic);
     }
     const li = el('li', { class: 'file', draggable: true },
       el('input', { type: 'checkbox', value: String(it.id), 'aria-label': '勾選 ' + it.name, onchange: (e) => { e.target.checked ? st.picked.add(it.id) : st.picked.delete(it.id); sync(); } }),

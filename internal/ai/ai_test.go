@@ -170,6 +170,19 @@ func TestCompat(t *testing.T) {
 	}
 }
 
+func Test本機模型用小批次(t *testing.T) {
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"drawers\":[],\"stay\":[]}"}}]}`)
+	}))
+	defer srv.Close()
+	pr, _ := New(Ollama, Profile{BaseURL: srv.URL, Model: "m"})
+	if _, err := Refine(context.Background(), pr, items(localChunk+1), "", nil); err != nil || n != 2 {
+		t.Errorf("%d 次 %v", n, err)
+	}
+}
+
 func TestCompat不跟著轉址帶走金鑰(t *testing.T) {
 	leaked := false
 	evil := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { leaked = true }))

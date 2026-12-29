@@ -70,7 +70,7 @@ func New(name string, p Profile) (Provider, error) {
 		if p.Key == "" && (name == OpenAI || name == Gemini) {
 			return nil, errors.New("還沒有填 API 金鑰")
 		}
-		return newCompat(p), nil
+		return newCompat(p, name == Ollama || name == Custom), nil
 	}
 	return nil, errors.New("還沒有選擇 AI 服務")
 }
@@ -97,7 +97,13 @@ func CheckBase(raw string) error {
 	return errors.New("服務網址要用 https 開頭")
 }
 
-const chunk = 200
+const (
+	chunk      = 200
+	localChunk = 40 // 本機模型的上下文通常很短，一次給太多會被悄悄截掉
+)
+
+// batcher 讓 provider 決定一次最多判斷幾個檔案。
+type batcher interface{ Batch() int }
 
 const system = `你是檔案整理助手。使用者有一個資料夾，裡面散落著檔案，你要替它們分抽屜（子資料夾）。
 
@@ -160,8 +166,12 @@ type answer struct {
 func Refine(ctx context.Context, pr Provider, p *plan.Plan, preference string, progress func(done, total int)) (Usage, error) {
 	var total Usage
 	existing := append([]string{}, p.Folders...)
-	for start := 0; start < len(p.Items); start += chunk {
-		end := min(start+chunk, len(p.Items))
+	step := chunk
+	if b, ok := pr.(batcher); ok {
+		step = b.Batch()
+	}
+	for start := 0; start < len(p.Items); start += step {
+		end := min(start+step, len(p.Items))
 		if progress != nil {
 			progress(start, len(p.Items))
 		}

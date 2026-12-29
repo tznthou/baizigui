@@ -16,11 +16,20 @@ import (
 type compat struct {
 	p      Profile
 	client *http.Client
+	local  bool
 }
 
-func newCompat(p Profile) *compat {
+// Batch 是一次判斷的檔案數。
+func (c *compat) Batch() int {
+	if c.local {
+		return localChunk
+	}
+	return chunk
+}
+
+func newCompat(p Profile, local bool) *compat {
 	p.BaseURL = strings.TrimRight(p.BaseURL, "/")
-	return &compat{p: p, client: &http.Client{
+	return &compat{p: p, local: local, client: &http.Client{
 		Timeout: 5 * time.Minute, // 本機模型可能很慢
 		// 不跟著轉址走，金鑰只會送到使用者填的那個網址。
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
