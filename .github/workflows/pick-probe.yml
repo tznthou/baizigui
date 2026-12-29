@@ -1,0 +1,17 @@
+name: pick-probe
+on:
+  push:
+    branches: [claude/project-thread-ktegob]
+permissions: { contents: read }
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: defaults write -g AppleLanguages -array zh-Hant-TW en-US
+      - run: mkdir -p shots && go build -o /tmp/bz . && python3 build/pick-mac.py /tmp/bz shots
+      - if: always()
+        run: sips -Z 1300 -s format jpeg -s formatOptions 55 shots/pick-mac.png --out s.jpg >/dev/null; echo B64BEGIN; base64 -b 4000 -i s.jpg; echo B64END
