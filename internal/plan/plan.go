@@ -222,8 +222,11 @@ func CleanDrawer(name string) (string, error) {
 	if strings.HasPrefix(name, ".") {
 		return "", errors.New("抽屜名稱不能用句點開頭，否則會變成隱藏資料夾")
 	}
+	if strings.HasPrefix(name, "~") {
+		return "", errors.New("抽屜名稱不能用 ~ 開頭，在終端機裡會被當成家目錄")
+	}
 	if strings.ContainsAny(name, "/\\:") {
-		return "", errors.New("抽屜名稱不能有 / \\ 或 :")
+		return "", errors.New("抽屜名稱不能有斜線、反斜線或冒號")
 	}
 	for _, r := range name {
 		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == 0x200B || r == 0xFEFF {

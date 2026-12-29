@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -22,7 +24,7 @@ import (
 	"baizigui/internal/server"
 )
 
-var version = "0.1.0"
+var version = "0.1.1"
 
 type runInfo struct {
 	Port  int    `json:"port"`
@@ -89,7 +91,7 @@ func launch(dir string, noOpen bool, idle time.Duration) error {
 			return err
 		}
 		_ = cmd.Process.Release()
-		for i := 0; i < 100; i++ {
+		for i := 0; i < 200; i++ {
 			time.Sleep(50 * time.Millisecond)
 			if url, err = entry(dir); err == nil {
 				break
@@ -131,11 +133,12 @@ func entry(dir string) (string, error) {
 		return "", errors.New("服務不認得這個通行碼")
 	}
 	var out struct{ URL string }
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&out); err != nil {
 		return "", err
 	}
-	if out.URL == "" {
-		return "", errors.New("服務沒有給網址")
+	// 上次若沒有正常結束，這個連接埠現在可能是別的程式在用，不能它給什麼網址就開什麼。
+	if !strings.HasPrefix(out.URL, fmt.Sprintf("http://127.0.0.1:%d/#c=", ri.Port)) {
+		return "", errors.New("這不是百子櫃的服務")
 	}
 	return out.URL, nil
 }
@@ -164,9 +167,16 @@ func runServer(dir string, idle time.Duration) error {
 		return err
 	}
 	defer lock.Close()
-	// 連點兩下 App 可能同時開兩個服務，拿不到鎖的那個直接讓位。
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return errors.New("已經有一個百子櫃在執行")
+	// 連點兩下 App 可能同時開兩個服務，拿不到鎖的那個讓位。
+	// 但上一個服務也可能正在收尾，所以先等一下，等到了就接手。
+	for i := 0; ; i++ {
+		if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			break
+		}
+		if _, err := entry(dir); err == nil || i >= 80 {
+			return errors.New("已經有一個百子櫃在執行")
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -192,7 +202,11 @@ func runServer(dir string, idle time.Duration) error {
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: app, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+	base, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv := &http.Server{Handler: app, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return base }}
+	shutdown := func() error { cancel(); return shutdown(srv) }
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 
@@ -214,13 +228,13 @@ func runServer(dir string, idle time.Duration) error {
 		case err := <-serveErr:
 			return err
 		case <-ctx.Done():
-			return shutdown(srv)
+			return shutdown()
 		case <-quit:
-			return shutdown(srv)
+			return shutdown()
 		case <-tick.C:
 			d := app.Idle()
 			if d >= idle {
-				return shutdown(srv)
+				return shutdown()
 			}
 			if d > 15*time.Second && !freed {
 				debug.FreeOSMemory()
@@ -230,9 +244,9 @@ func runServer(dir string, idle time.Duration) error {
 	}
 }
 
-// shutdown 等進行中的搬動做完再結束；長連線不等。
+// shutdown 等進行中的搬動做完再結束。掃描、AI 和長連線在這之前已經取消，不會拖時間。
 func shutdown(srv *http.Server) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		return srv.Close()

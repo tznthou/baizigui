@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"image/color"
 	"image/draw"
 	_ "image/gif"
 	"image/jpeg"
@@ -13,13 +14,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
 	thumbSide = 240
-	maxPixels = 24 << 20
+	maxDecode = 64 << 20 // 解碼後最多占多少記憶體；再大就不預覽
 )
 
 var errNoThumb = errors.New("這種檔案沒有預覽")
@@ -59,6 +62,19 @@ func quickLook(ctx context.Context, tool, path string) ([]byte, error) {
 	return nil, errNoThumb
 }
 
+var decoding sync.Mutex
+
+// pixelBytes 估計解碼時每個像素要多少記憶體。JPEG 可能是漸進式，解碼途中比結果大得多，所以從寬估。
+func pixelBytes(m color.Model) int64 {
+	if _, ok := m.(color.Palette); ok || m == color.GrayModel {
+		return 1
+	}
+	if m == color.RGBAModel || m == color.NRGBAModel {
+		return 4
+	}
+	return 8
+}
+
 func decodeThumb(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -69,9 +85,12 @@ func decodeThumb(path string) ([]byte, error) {
 	if err != nil {
 		return nil, errNoThumb
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxPixels {
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxDecode/pixelBytes(cfg.ColorModel) {
 		return nil, errNoThumb
 	}
+	decoding.Lock() // 一次只解一張，兩張大圖不會同時占記憶體
+	defer decoding.Unlock()
+	defer debug.FreeOSMemory()
 	if _, err := f.Seek(0, 0); err != nil {
 		return nil, err
 	}

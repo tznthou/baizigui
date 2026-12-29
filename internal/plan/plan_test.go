@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -101,7 +102,7 @@ func TestSort超過上限會說(t *testing.T) {
 }
 
 func TestCleanDrawer(t *testing.T) {
-	for _, bad := range []string{"", "   ", ".", "..", ".隱藏", "a/b", "../x", `a\b`, "a:b", "a\x00b", "a\nb", "a\u202eb", "a\u200bb", "壞.app", strings.Repeat("長", 41), "\xff"} {
+	for _, bad := range []string{"", "   ", ".", "..", ".隱藏", "a/b", "../x", "~", "~root", `a\b`, "a:b", "a\x00b", "a\nb", "a\u202eb", "a\u200bb", "壞.app", strings.Repeat("長", 41), "\xff"} {
 		if got, err := CleanDrawer(bad); err == nil {
 			t.Errorf("%q 應該被拒絕，卻得到 %q", bad, got)
 		}
@@ -202,5 +203,21 @@ func TestClean可以取消(t *testing.T) {
 	put(t, filepath.Join(d, "a"), "1")
 	if _, err := Clean(ctx, d, "", time.Now(), nil); err == nil {
 		t.Fatal("取消後應該回傳錯誤")
+	}
+}
+
+// 名稱不是 UTF-8 的檔案寫不進復原紀錄，不能列進提案。macOS 的檔案系統不准這種名稱，所以建不出來就略過。
+func Test不處理無法記錄的檔名(t *testing.T) {
+	d := t.TempDir()
+	data := bytes.Repeat([]byte("x"), minDup)
+	if err := os.WriteFile(filepath.Join(d, "a.bin"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d, "b\xff.bin"), data, 0o644); err != nil {
+		t.Skip(err)
+	}
+	p, err := Clean(context.Background(), d, "/none", time.Now(), nil)
+	if err != nil || len(p.Items) != 0 {
+		t.Errorf("%+v %v", p.Items, err)
 	}
 }
