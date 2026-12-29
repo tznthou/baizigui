@@ -19,6 +19,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"baizigui/internal/fsx"
+	"baizigui/internal/guard"
 	"baizigui/internal/kind"
 )
 
@@ -61,8 +62,8 @@ type Plan struct {
 	Skipped   int      `json:"skipped"`
 	Notes     []string `json:"notes"`
 
-	Near []string `json:"-"` // 彙整時，勾選範圍碰到的那幾個。AI 只會知道這些，不會知道沒勾的
-	shut []string // Root 底下不能動的資料夾，也不能把檔案放進去
+	Near []string `json:"-"`              // 彙整時，勾選範圍碰到的那幾個。AI 只會知道這些，不會知道沒勾的
+	Shut []string `json:"shut,omitempty"` // Root 底下不能動的資料夾，也不能把檔案放進去
 }
 
 // Same 判斷 path 上的檔案是不是還是提案當下的那一個。
@@ -81,8 +82,17 @@ func newItem(id int, root, rel string, fi os.FileInfo) *Item {
 
 func hidden(name string) bool { return strings.HasPrefix(name, ".") || name == "Icon\r" }
 
+// Refuse 把要放進不能動的資料夾的檔案改成留在原地。
+func (p *Plan) Refuse(items []*Item) {
+	for _, it := range items {
+		if it.Drawer != "" && slices.ContainsFunc(p.Shut, func(s string) bool { return Fold(s) == Fold(it.Drawer) }) {
+			it.Drawer, it.Reason = "", "「"+it.Drawer+"」不能放東西進去，先留在原地"
+		}
+	}
+}
+
 // Sort 為 root 直屬的散檔產生分抽屜提案。既有的子資料夾不會被動到。
-func Sort(ctx context.Context, root string) (*Plan, error) {
+func Sort(ctx context.Context, root, home string) (*Plan, error) {
 	f, err := os.Open(root)
 	if err != nil {
 		return nil, err
@@ -108,7 +118,11 @@ func Sort(ctx context.Context, root string) (*Plan, error) {
 				continue
 			}
 			if e.IsDir() {
-				if !kind.IsPackage(name) {
+				switch {
+				case kind.IsPackage(name):
+				case name != Hold && guard.Closed(filepath.Join(root, name), home) != "":
+					p.Shut = append(p.Shut, name)
+				default:
 					p.Folders = append(p.Folders, name)
 				}
 				continue
@@ -138,6 +152,7 @@ func Sort(ctx context.Context, root string) (*Plan, error) {
 		it.Drawer, it.Reason = alias(d, p.Folders), why
 	}
 	p.foldSingles()
+	p.Refuse(p.Items)
 	return p, nil
 }
 

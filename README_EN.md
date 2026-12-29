@@ -47,9 +47,9 @@ Sorting works offline with built-in rules. Connect an AI and it can also read me
 - **Delete anything.** Duplicates only move to the clean-up folder. Emptying it is your call.
 - **Overwrite a file.** Name clashes get a number. When gathering across folders they get the original folder's name instead, so you can still tell them apart.
 - **Open subfolders on its own.** It normally sorts only loose files at the top level. Subfolders join in only when you tick them. The rest stay put, and the AI is not told about them.
-- **Touch places that break when moved.** System folders, app internals, hidden folders and code projects are view-only.
+- **Touch places that break when moved.** System folders, app internals, hidden folders and code projects are view-only, and nothing is moved into them. Projects are recognized by common project files, so an unusual one can be missed.
 - **Send file contents out on its own.** Normally an AI gets names, sizes, dates, subfolder names and any sorting preference you type in. Gathering across folders also sends the folder each file sits in, such as `2026/Acme`. If you turn on looking inside, contents go only to a model on your computer. Sending them to a cloud service is a choice you make in settings. Full paths are never sent.
-- **Read passwords or keys.** Files that look like passwords or keys, and config formats such as JSON and YAML, are not shown even to a local model. This relies on rules, so it can miss some.
+- **Read passwords or keys.** Files named like passwords, text that says "password: …" or contains keys, and config formats such as JSON and YAML are not shown even to a local model. This relies on rules, so it can miss some. A password inside a picture is not caught.
 
 ## Install
 
@@ -57,13 +57,15 @@ Download from the [latest release](https://github.com/tznthou/baizigui/releases/
 
 ### Mac
 
-Needs macOS 13 or later, built for both Apple silicon and Intel. Download `baizigui-mac.zip`, unzip it and drag `百子櫃.app` into Applications. The app has no Apple developer signature, so macOS blocks the first launch of every version you download. Run this once in Terminal each time:
+Needs macOS 13 or later, built for both Apple silicon and Intel. Download `baizigui-mac.zip`, unzip it and drag `百子櫃.app` into Applications. The app has no Apple developer signature, so macOS blocks the first launch of every version you download:
 
-```sh
-xattr -dr com.apple.quarantine /Applications/百子櫃.app
-```
+1. Open 百子櫃 and dismiss the warning.
+2. In System Settings, open Privacy & Security, scroll down to Security, click Open next to 百子櫃, then Open Anyway.
+3. Enter your login password. From then on a double-click works.
 
-To update, press 結束 (quit) at the top right of the old version, drag the new `百子櫃.app` into Applications to replace it, then run the command again. Settings and history are kept.
+Open Anyway only appears for about an hour after you try to open the app. If it isn't there, open 百子櫃 again. The steps come from [Apple's guide](https://support.apple.com/zh-tw/guide/mac-help/mh40616/mac) (in Chinese). Only do this for files downloaded from this repository.
+
+To update, press 結束 (quit) at the top right of the old version, drag the new `百子櫃.app` into Applications to replace it, then allow it once more as above. Settings and history are kept.
 
 macOS asks for permission the first time you look at folders like Downloads. Viewing your whole home folder reaches into other apps' data and can trigger several prompts in a row. Declining is fine: those folders are just marked as unreadable.
 
@@ -104,6 +106,8 @@ For Anthropic you can sign in instead:
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
 ```
 
+That key only goes to Anthropic's official address, and `ANTHROPIC_BASE_URL` is ignored. To go through another address, choose the custom service instead.
+
 Keys are stored unencrypted under your own account:
 
 | System | Location |
@@ -125,12 +129,7 @@ Keys are stored unencrypted under your own account:
 
 ### Look inside before sorting
 
-1. Install [Ollama](https://ollama.com) and download a model that can see images, for example:
-
-   ```sh
-   ollama pull qwen3-vl:4b
-   ```
-
+1. Install [Ollama](https://ollama.com) and open it. Search for `qwen3-vl:4b` where you pick a model, select it and send any message to start the download. This model can see images.
 2. In settings, under 看檔案內容時，給誰看 (who may see file contents), enter the model name and press 檢查型號 (check model).
 3. Tick 也看檔案內容，順便建議檔名 (also look inside and suggest names) before you sort.
 
@@ -226,6 +225,8 @@ This is a 0.x version. Here is what has actually been run, and what hasn't.
 | Mac: packaging, moving, undo, full walkthrough in Safari's engine | Passed on GitHub's macOS machines |
 | Windows: packaging, moving, undo, full walkthrough in Edge | Passed on GitHub's Windows Server machines |
 | The system window behind 選擇資料夾: opens in front, choose, cancel | Passed with the real window on GitHub's macOS and Windows Server machines |
+| Mac: allowing the app from Privacy & Security, without Terminal | Not tried yet; the steps follow Apple's guide |
+| Downloading a model from Ollama's own window, without a terminal | Not tried yet |
 | Intel Macs, everyday Windows 10 and 11 PCs | Not tried yet |
 | Real OneDrive cloud files, Controlled folder access, the SmartScreen prompt | Not tried yet |
 | Real local model (Ollama 0.40 with Qwen3-VL 2B) | Full flow ran on Linux: reading images and text, suggesting names, sorting. Reading was accurate, sorting was poor |
@@ -236,6 +237,7 @@ This is a 0.x version. Here is what has actually been run, and what hasn't.
 
 ## Known Limits
 
+- If a file was replaced or re-saved after moving, undo leaves it in the drawer and lists it, because there is no telling whether it is still the original.
 - Up to 3,000 files at a time, 300 of them looked inside.
 - Suggested names can be wrong. Check dates and people's names taken from images. Encrypted PDFs are not read.
 - The interface is in Traditional Chinese only.

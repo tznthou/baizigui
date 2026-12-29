@@ -194,13 +194,8 @@ func closed(root, path, home string, d fs.DirEntry, dev uint64) (why string, ski
 	if fsx.Usage(path, fi).Dev != dev {
 		return "在另一顆磁碟上", true
 	}
-	if guard.IsProject(path) {
-		return "程式專案，拆開會壞", true
-	}
-	if guard.IsProgram(path) {
-		return "程式的檔案，拆開會壞", true
-	}
-	return "", false
+	why = guard.Closed(path, home)
+	return why, why != ""
 }
 
 var statOf = fsx.StatOf // 測試用來模擬問不到檔案編號的磁碟

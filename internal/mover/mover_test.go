@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,7 +52,7 @@ func setup(t *testing.T, files map[string]string) (string, *Mover, *plan.Plan) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := plan.Sort(context.Background(), d)
+	p, err := plan.Sort(context.Background(), d, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +77,7 @@ func TestApply再Undo完全還原(t *testing.T) {
 		t.Error("內容不對")
 	}
 	gone(t, filepath.Join(d, "a.txt"))
-	h, _ := m.History(10)
+	h, _, _ := m.History(10, "")
 	if len(h) != 1 || h[0].Moved != 2 || h[0].Pending != 2 || h[0].Undone {
 		t.Fatalf("紀錄 %+v", h)
 	}
@@ -91,7 +93,7 @@ func TestApply再Undo完全還原(t *testing.T) {
 	if _, err := m.Undo(r.Batch); err == nil {
 		t.Error("同一批不該能復原兩次")
 	}
-	h, _ = m.History(10)
+	h, _, _ = m.History(10, "")
 	if !h[0].Undone || h[0].Pending != 0 {
 		t.Errorf("紀錄 %+v", h)
 	}
@@ -125,7 +127,7 @@ func TestUndo原位已有新檔案時不硬搬(t *testing.T) {
 	if body(t, filepath.Join(d, "a.txt")) != "後來的" || body(t, filepath.Join(d, "文件/a.txt")) != "A" {
 		t.Error("檔案被覆蓋")
 	}
-	h, _ := m.History(10)
+	h, _, _ := m.History(10, "")
 	if h[0].Undone || h[0].Pending != 1 {
 		t.Errorf("應該還能復原剩下的一個：%+v", h[0])
 	}
@@ -203,7 +205,7 @@ func TestApply拒絕不合格的要求(t *testing.T) {
 	if body(t, filepath.Join(d, "a.txt")) != "A" {
 		t.Error("檔案被動到")
 	}
-	if h, _ := m.History(10); len(h) != 0 {
+	if h, _, _ := m.History(10, ""); len(h) != 0 {
 		t.Errorf("不該留下紀錄：%+v", h)
 	}
 }
@@ -391,7 +393,7 @@ func Test半行紀錄不影響復原(t *testing.T) {
 	if _, err := m.Undo(r.Batch); err != nil {
 		t.Fatal(err)
 	}
-	h, _ := m.History(1)
+	h, _, _ := m.History(1, "")
 	if len(h) != 1 || !h[0].Undone || h[0].Pending != 0 {
 		t.Errorf("%+v", h)
 	}
@@ -408,7 +410,7 @@ func Test斷電那批看得到也能復原(t *testing.T) {
 		}
 	}
 	put(t, jf, keep)
-	if h, _ := m.History(1); len(h) != 1 || h[0].Moved != 1 || h[0].Pending != 1 || h[0].Bytes == 0 {
+	if h, _, _ := m.History(1, ""); len(h) != 1 || h[0].Moved != 1 || h[0].Pending != 1 || h[0].Bytes == 0 {
 		t.Errorf("%+v", h)
 	}
 	if u, err := m.Undo(r.Batch); err != nil || u.Moved != 1 {
@@ -428,7 +430,7 @@ func Test復原到一半斷電(t *testing.T) {
 	if err != nil || u.Moved != 1 || len(u.Failed) != 0 {
 		t.Fatalf("%+v %v", u, err)
 	}
-	if h, _ := m.History(1); !h[0].Undone || h[0].Pending != 0 {
+	if h, _, _ := m.History(1, ""); !h[0].Undone || h[0].Pending != 0 {
 		t.Errorf("%+v", h)
 	}
 }
@@ -697,5 +699,155 @@ func Test子資料夾裡的檔案只改名(t *testing.T) {
 	}
 	if strings.Join(drawers, "|") != "|" {
 		t.Errorf("沒有換資料夾，畫面卻看到抽屜 %q", drawers)
+	}
+}
+
+// swap 把 path 換成另一個同名檔案。舊的先留著，免得檔案系統把同一個編號再發出去。
+func swap(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.Rename(path, path+".舊"); err != nil {
+		t.Fatal(err)
+	}
+	put(t, path, data)
+}
+
+func Test復原只放回當時搬的那個檔案(t *testing.T) {
+	d, m, p := setup(t, map[string]string{"a.txt": "AAA", "b.txt": "BBB", "c.txt": "CCC"})
+	r, err := m.Apply(p, to(p, "文件"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	swap(t, filepath.Join(d, "文件/a.txt"), "別的檔案")
+	swap(t, filepath.Join(d, "文件/b.txt"), "XXX") // 大小剛好一樣
+	f, err := os.OpenFile(filepath.Join(d, "文件/c.txt"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("＋自己加的")
+	f.Close()
+	u, err := m.Undo(r.Batch)
+	if err != nil || u.Moved != 1 || len(u.Failed) != 2 {
+		t.Fatalf("%+v %v", u, err)
+	}
+	gone(t, filepath.Join(d, "a.txt"))
+	gone(t, filepath.Join(d, "b.txt"))
+	if body(t, filepath.Join(d, "文件/a.txt")) != "別的檔案" || body(t, filepath.Join(d, "c.txt")) != "CCC＋自己加的" {
+		t.Error("換過的要留在抽屜，直接改過內容的要放回去")
+	}
+	if h, _, _ := m.History(1, ""); h[0].Undone || h[0].Pending != 2 {
+		t.Errorf("%+v", h[0])
+	}
+}
+
+// exFAT 和網路磁碟重新掛載後，檔案編號可能整批換掉，或根本問不到。
+func Test檔案編號變了也能復原(t *testing.T) {
+	for name, ino := range map[string]func(uint64) uint64{"換掉": func(i uint64) uint64 { return i + 1000 }, "問不到": func(uint64) uint64 { return 0 }} {
+		d, m, p := setup(t, map[string]string{"a.txt": "AAA", "b.txt": "BBB"})
+		r, err := m.Apply(p, to(p, "文件"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		swap(t, filepath.Join(d, "文件/b.txt"), "XXX")
+		if err := os.Chtimes(filepath.Join(d, "文件/b.txt"), time.Time{}, time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		statOf = func(path string, fi os.FileInfo) fsx.Stat {
+			st := fsx.StatOf(path, fi)
+			st.Ino = ino(st.Ino)
+			return st
+		}
+		u, err := m.Undo(r.Batch)
+		statOf = fsx.StatOf
+		if err != nil || u.Moved != 1 || len(u.Failed) != 1 || body(t, filepath.Join(d, "a.txt")) != "AAA" {
+			t.Errorf("%s：%+v %v", name, u, err)
+		}
+	}
+}
+
+// 0.5.0 以前的紀錄沒有修改時間，更新後也要能復原。
+func Test舊版的紀錄也能復原(t *testing.T) {
+	_, m, p := setup(t, map[string]string{"a.txt": "AAA"})
+	r, _ := m.Apply(p, to(p, "文件"))
+	jf := filepath.Join(m.dir, r.Batch+".jsonl")
+	old := regexp.MustCompile(`"mod":"[^"]*",`).ReplaceAllString(body(t, jf), "")
+	old = regexp.MustCompile(`"ino":\d+`).ReplaceAllString(old, `"ino":1`)
+	if old == body(t, jf) || strings.Contains(old, `"mod"`) {
+		t.Fatal("紀錄沒有改到")
+	}
+	put(t, jf, old)
+	if u, err := m.Undo(r.Batch); err != nil || u.Moved != 1 {
+		t.Errorf("%+v %v", u, err)
+	}
+}
+
+func Test不放進不能動的資料夾(t *testing.T) {
+	d, m, p := setup(t, map[string]string{"a.txt": "A", "b.txt": "B", "專案/go.mod": "", "一般/x": ""})
+	m.Closed = func(dir string) string {
+		if filepath.Base(dir) == "專案" {
+			return "程式專案"
+		}
+		return ""
+	}
+	r, err := m.Apply(p, []Move{{ID: 1, Drawer: "專案"}, {ID: 2, Drawer: "一般"}})
+	if err != nil || r.Moved != 1 || len(r.Failed) != 1 || !strings.Contains(r.Failed[0].Reason, "程式專案") {
+		t.Fatalf("%+v %v", r, err)
+	}
+	body(t, filepath.Join(d, "a.txt"))
+	body(t, filepath.Join(d, "一般/b.txt"))
+}
+
+// 搬進去的檔案讓抽屜看起來像程式時，同一批剩下的還是要收完。
+func Test搬到一半不改判(t *testing.T) {
+	files := map[string]string{}
+	for i := range syncEvery + 5 {
+		files[fmt.Sprintf("%03d.txt", i)] = "x"
+	}
+	d, m, p := setup(t, files)
+	m.Closed = func(dir string) string {
+		if _, err := os.Lstat(filepath.Join(dir, "000.txt")); err == nil {
+			return "像程式"
+		}
+		return ""
+	}
+	if r, err := m.Apply(p, to(p, "抽屜")); err != nil || r.Moved != len(files) {
+		t.Fatalf("%+v %v", r, err)
+	}
+	body(t, filepath.Join(d, "抽屜/204.txt"))
+}
+
+func Test紀錄可以一直往前翻(t *testing.T) {
+	d, m, _ := setup(t, nil)
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local)
+	m.now = func() time.Time { return at }
+	for i := range 7 {
+		put(t, filepath.Join(d, "a.txt"), "x")
+		p, _ := plan.Sort(context.Background(), d, "")
+		if _, err := m.Apply(p, to(p, fmt.Sprint("格", i))); err != nil {
+			t.Fatal(err)
+		}
+		if i%2 == 0 { // 有些在同一秒內
+			at = at.Add(time.Second)
+		}
+	}
+	var ids []string
+	last := ""
+	for page := range 4 {
+		h, more, err := m.History(3, last)
+		if err != nil || more != (page < 2) {
+			t.Fatalf("第 %d 頁：%v %v", page, more, err)
+		}
+		for _, b := range h {
+			ids = append(ids, b.ID)
+			last = b.ID
+		}
+		if !more {
+			break
+		}
+	}
+	if len(ids) != 7 || !slices.IsSortedFunc(ids, func(a, b string) int { return strings.Compare(b, a) }) || len(slices.Compact(ids)) != 7 {
+		t.Errorf("%v", ids)
+	}
+	if u, err := m.Undo(ids[6]); err != nil || u.Moved != 1 {
+		t.Errorf("最早的一批：%+v %v", u, err)
 	}
 }

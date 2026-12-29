@@ -20,6 +20,6 @@ func FuzzLoad(f *testing.F) {
 			t.Fatal(err)
 		}
 		_, _ = m.load(id)
-		_, _ = m.History(5)
+		_, _, _ = m.History(5, "")
 	})
 }

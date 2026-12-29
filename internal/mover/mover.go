@@ -25,6 +25,9 @@ type Mover struct {
 	dir string
 	mu  sync.Mutex
 	now func() time.Time
+
+	// Closed 回傳資料夾不能放東西進去的原因，空字串表示可以。提案和畫面都會先避開，這裡是最後一道。
+	Closed func(dir string) string
 }
 
 // New 建立 Mover，紀錄存在 dir。
@@ -32,7 +35,7 @@ func New(dir string) (*Mover, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return &Mover{dir: dir, now: time.Now}, nil
+	return &Mover{dir: dir, now: time.Now, Closed: func(string) string { return "" }}, nil
 }
 
 // line 是紀錄檔的一行。先寫 try 再搬，搬完寫 done，中途斷電也知道做到哪。
@@ -45,6 +48,7 @@ type line struct {
 	From string    `json:"from,omitempty"`
 	To   string    `json:"to,omitempty"`
 	Size int64     `json:"size,omitempty"`
+	Mod  time.Time `json:"mod,omitzero"` // 搬之前的修改時間
 	Dev  uint64    `json:"dev,omitempty"`
 	Ino  uint64    `json:"ino,omitempty"`
 }
@@ -108,7 +112,7 @@ func (j *journal) write(l line) error {
 func (j *journal) intend(steps ...*step) error {
 	for _, s := range steps {
 		st := fsx.StatOf(s.src, s.fi)
-		if err := j.write(line{Op: "try", N: s.n, From: s.src, To: s.dst, Size: s.fi.Size(), Dev: st.Dev, Ino: st.Ino}); err != nil {
+		if err := j.write(line{Op: "try", N: s.n, From: s.src, To: s.dst, Size: s.fi.Size(), Mod: s.fi.ModTime(), Dev: st.Dev, Ino: st.Ino}); err != nil {
 			return unwritable(err)
 		}
 	}
@@ -254,6 +258,7 @@ func (m *Mover) ApplyWatch(p *plan.Plan, moves []Move, watch Watch) (*Result, er
 
 	res := &Result{Batch: id, Failed: []Failure{}}
 	used := map[string]bool{}
+	fine := map[string]bool{} // 這一批確認過可以放的抽屜；搬到一半不因為剛放進去的檔案而改判
 	for start := 0; start < len(steps); start += syncEvery {
 		group := steps[start:min(start+syncEvery, len(steps))]
 		ready := group[:0:0]
@@ -267,7 +272,15 @@ func (m *Mover) ApplyWatch(p *plan.Plan, moves []Move, watch Watch) (*Result, er
 			if err == nil {
 				key := plan.Fold(s.drawer)
 				if _, ok := bad[key]; !ok {
-					bad[key] = openDrawer(j, s.drawer)
+					if why := ""; !s.stay && !fine[key] {
+						if why = m.Closed(s.drawer); why != "" {
+							bad[key] = fmt.Errorf("不能放進「%s」：%s", filepath.Base(s.drawer), why)
+						}
+					}
+					if bad[key] == nil {
+						fine[key] = true
+						bad[key] = openDrawer(j, s.drawer)
+					}
 				}
 				err = bad[key]
 			}
@@ -431,6 +444,15 @@ func (o *op) is(path string) (os.FileInfo, bool) {
 	}
 	st := statOf(path, fi)
 	return fi, fsx.Regular(path, fi) && st.Ino != 0 && st.Ino == o.try.Ino && (st.Dev == o.try.Dev || fi.Size() == o.try.Size)
+}
+
+// same 確認要放回去的還是當時搬的那個檔案，不是後來放進來的同名檔案。
+// 直接改過內容的仍算同一個。exFAT 和網路磁碟重新掛載後編號可能整批換掉，或根本問不到，這時看大小和修改時間。
+func (o *op) same(path string, fi os.FileInfo) bool {
+	if _, ok := o.is(path); ok {
+		return true
+	}
+	return fi.Size() == o.try.Size && (o.try.Mod.IsZero() || fi.ModTime().Equal(o.try.Mod)) // 0.5.0 和更早的紀錄沒有修改時間
 }
 
 type record struct {
@@ -597,6 +619,9 @@ func (o *op) putBack(root string) error {
 	if !fsx.Regular(o.try.To, fi) {
 		return errors.New("抽屜裡的同名項目已經不是原本的檔案")
 	}
+	if !o.same(o.try.To, fi) {
+		return errors.New("抽屜裡的檔案後來被換過或重新存過，不確定是不是原本那個，先留在抽屜裡")
+	}
 	if err := os.MkdirAll(filepath.Dir(o.try.From), 0o755); err != nil {
 		return err
 	}
@@ -627,27 +652,25 @@ func removeIfEmpty(dir string) {
 	_ = os.Remove(dir)
 }
 
-// History 由新到舊列出最近的紀錄。
-func (m *Mover) History(limit int) ([]Batch, error) {
+// History 由新到舊列出紀錄，一次最多 limit 筆。before 是上一次看到的最後一筆，空字串表示從最新的開始。
+// more 表示還有更早的。
+func (m *Mover) History(limit int, before string) (out []Batch, more bool, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	ents, err := os.ReadDir(m.dir)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var ids []string
 	for _, e := range ents {
 		id := strings.TrimSuffix(e.Name(), ".jsonl")
-		if id != e.Name() && validID(id) {
+		if id != e.Name() && validID(id) && (before == "" || id < before) {
 			ids = append(ids, id)
 		}
 	}
 	sort.Sort(sort.Reverse(sort.StringSlice(ids)))
-	out := []Batch{}
+	out = []Batch{}
 	for _, id := range ids {
-		if len(out) >= limit {
-			break
-		}
 		r, err := m.load(id)
 		if err != nil {
 			continue
@@ -662,9 +685,13 @@ func (m *Mover) History(limit int) ([]Batch, error) {
 				}
 			}
 		}
-		if b.Moved > 0 {
-			out = append(out, b)
+		if b.Moved == 0 {
+			continue
 		}
+		if len(out) == limit {
+			return out, true, nil
+		}
+		out = append(out, b)
 	}
-	return out, nil
+	return out, false, nil
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,6 +48,22 @@ var (
 	privateName = regexp.MustCompile(`(?i)(密碼|金鑰|私鑰|助記詞|恢復碼|復原碼|備用碼|password|passwd|credential|secret|token|api.?key|private.?key|recovery.?(code|key)|seed.?phrase|backup.?code|^id_(rsa|dsa|ecdsa|ed25519))`)
 	privateBody = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY|\b(sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|xox[abprs]-[A-Za-z0-9-]{10,})`)
 )
+
+// 內文寫著密碼的樣子。只要像就不看：少看一個檔案，頂多分得沒那麼準。
+var secretText = []*regexp.Regexp{
+	// 密碼：abc、password=abc、"pwd": "abc"
+	regexp.MustCompile(`(?i)(密碼|密码|口令|金鑰|私鑰|助記詞|恢復碼|復原碼|備用碼|pass ?word|passwd|passcode|passphrase|\bpwd|(?-i:\bPIN) ?碼?|api[ _-]?key|(client|access|secret)[ _-]?(secret|key|token)|private[ _-]?key|recovery[ _-]?(code|key)s?|seed ?phrase)\s*(是|為|为|is)?\s*["'”」)）]?\s*[:：=＝]\s*\S`),
+	// 密碼 abc123、Password is abc123
+	regexp.MustCompile(`(?i)(密碼|密码)\s*(是|為|为)?\s*[!-~]{4,}`),
+	regexp.MustCompile(`(?i)\b(password|passwd|passcode|pwd|(?-i:PIN))\s+(is\s+)?[!-~]*\d`),
+	// 表格的欄位名稱，例如瀏覽器匯出的密碼清單
+	regexp.MustCompile(`(?im)(^|[,;|\t])[ "]*(密碼|密码|password|passwd|pwd)[ "]*($|[,;|\t\r])`),
+}
+
+// secret 判斷內文看起來有沒有寫著密碼或金鑰。
+func secret(text string) bool {
+	return privateBody.MatchString(text) || slices.ContainsFunc(secretText, func(re *regexp.Regexp) bool { return re.MatchString(text) })
+}
 
 // Private 判斷檔名看起來是不是放著密碼或金鑰。設定檔常夾帶金鑰，也算在內。
 func Private(name string) bool {
@@ -141,8 +158,9 @@ func Read(ctx context.Context, path string, it *plan.Item, vision bool, shot Sho
 	if ctx.Err() != nil {
 		return Sample{}, ctx.Err()
 	}
+	raw := text
 	text = tidy(text)
-	if privateBody.MatchString(text) {
+	if secret(raw) || secret(text) { // 整理過會少掉欄位之間的空白，所以兩種都看
 		return Sample{}, ErrPrivate
 	}
 	if len([]rune(text)) >= enough {

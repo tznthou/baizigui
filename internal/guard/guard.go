@@ -10,10 +10,27 @@ import (
 	"baizigui/internal/kind"
 )
 
+// 資料夾裡有這些名稱的檔案或子資料夾，就是程式專案。一律小寫，比對時不分大小寫。
 var projectMarks = []string{
-	".git", ".hg", ".svn", "package.json", "go.mod", "Cargo.toml", "pyproject.toml", "requirements.txt",
-	"Gemfile", "pom.xml", "build.gradle", "composer.json", "Package.swift", "CMakeLists.txt", "Makefile",
+	".git", ".hg", ".svn", "package.json", "deno.json", "deno.jsonc", "go.mod", "cargo.toml",
+	"pyproject.toml", "requirements.txt", "setup.py", "pipfile", "gemfile", "composer.json", "mix.exs", "pubspec.yaml",
+	"pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
+	"package.swift", "podfile", "cmakelists.txt", "makefile", "meson.build", "project.godot", "projectsettings",
 }
+
+// 名稱由使用者自己取的專案檔，只看副檔名：Xcode、Visual Studio、Unreal、RStudio。
+var projectExts = []string{
+	".xcodeproj", ".xcworkspace", ".sln", ".slnx", ".csproj", ".vbproj", ".fsproj", ".vcxproj", ".uproject", ".rproj",
+}
+
+// 一個資料夾可能有十萬個檔案，每個名稱都要比，所以先排好。
+var marks, longestMark = func() (map[string]struct{}, int) {
+	m, n := map[string]struct{}{}, 0
+	for _, s := range projectMarks {
+		m[s], n = struct{}{}, max(n, len(s))
+	}
+	return m, n
+}()
 
 func under(path, root string) bool {
 	if strings.EqualFold(path, root) {
@@ -24,12 +41,48 @@ func under(path, root string) bool {
 
 // IsProject 判斷資料夾本身是不是程式專案。
 func IsProject(dir string) bool {
-	for _, m := range projectMarks {
-		if _, err := os.Lstat(filepath.Join(dir, m)); err == nil {
+	f, err := os.Open(dir)
+	if err != nil {
+		// 列不出內容，至少問得到固定名稱的那些在不在。
+		return slices.ContainsFunc(projectMarks, func(m string) bool {
+			_, err := os.Lstat(filepath.Join(dir, m))
+			return err == nil
+		})
+	}
+	defer f.Close()
+	for {
+		names, err := f.Readdirnames(1024)
+		if slices.ContainsFunc(names, isMark) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+	}
+}
+
+func isMark(name string) bool {
+	if len(name) <= longestMark {
+		if _, ok := marks[strings.ToLower(name)]; ok {
 			return true
 		}
 	}
-	return false
+	ext := filepath.Ext(name)
+	return len(ext) > 3 && slices.ContainsFunc(projectExts, func(e string) bool { return strings.EqualFold(ext, e) })
+}
+
+// Closed 回傳這個資料夾不能拆開、也不能放東西進去的原因；可以就回傳空字串。
+// 只看它自己，不看上層；整個位置能不能整理用 Reason。
+func Closed(dir, home string) string {
+	switch {
+	case IsAppData(dir, home):
+		return "App 存放資料的地方，拆開會壞"
+	case IsProject(dir):
+		return "程式專案，拆開會壞"
+	case IsProgram(dir):
+		return "程式的檔案，拆開會壞"
+	}
+	return ""
 }
 
 // IsAppData 判斷資料夾是不是家目錄裡 App 存放資料的地方，或在它裡面。

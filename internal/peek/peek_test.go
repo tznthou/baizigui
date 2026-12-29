@@ -30,7 +30,7 @@ func see(t *testing.T, name string, data []byte, vision bool, shot Shot) (Sample
 	if err := os.WriteFile(filepath.Join(d, name), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p, err := plan.Sort(context.Background(), d)
+	p, err := plan.Sort(context.Background(), d, "")
 	if err != nil || len(p.Items) != 1 {
 		t.Fatalf("%v %+v", err, p)
 	}
@@ -158,7 +158,7 @@ func Test提案後被換掉就不看(t *testing.T) {
 	d := t.TempDir()
 	path := filepath.Join(d, "a.txt")
 	_ = os.WriteFile(path, []byte("原本的內容原本的內容原本的內容"), 0o600)
-	p, err := plan.Sort(context.Background(), d)
+	p, err := plan.Sort(context.Background(), d, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func Test打開的不是原本那個就不看(t *testing.T) {
 	d := t.TempDir()
 	path := filepath.Join(d, "a.txt")
 	_ = os.WriteFile(path, []byte("原本"), 0o600)
-	p, err := plan.Sort(context.Background(), d)
+	p, err := plan.Sort(context.Background(), d, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func Test只在雲端的檔案不碰(t *testing.T) {
 	if fi, err := os.Lstat(path); err != nil || !fsx.Dataless(fi) {
 		t.Skip("這個檔案系統做不出只有佔位的檔案")
 	}
-	p, err := plan.Sort(context.Background(), d)
+	p, err := plan.Sort(context.Background(), d, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,4 +361,29 @@ func FuzzPDF(f *testing.F) {
 			t.Fatal("太久")
 		}
 	})
+}
+
+func Test內文寫著密碼就不看(t *testing.T) {
+	yes := []string{
+		"網銀帳號 abc\n密碼：hunter2", "密碼: 1234", "家裡 Wi-Fi 密碼 abcd1234", "密碼是abcd1234", "Password: hunter2", "password = x", `{"password": "abc"}`,
+		"My password is hunter2 ok", "PIN 碼：0000", "PIN 1234", "pwd=abc", "name,url,username,password\na,b,c,d", "網站\t帳號\t密碼\nx\ty\tz", "帳號\n密碼\nabc\nqwerty",
+		"助記詞：apple banana", "API key: abcdef", "client_secret=abc", "還原用的復原碼：\n1111-2222", "密碼（銀行）\n密碼）：abc",
+	}
+	no := []string{
+		"這份講義介紹密碼學的歷史和應用", "附件密碼為您的身分證字號後四碼", "How to reset a forgotten password in this app", "請妥善保管您的密碼，不要告訴別人", "會議記錄：主持人說明時程", "pinned 3 items to the board", "secretary: 王小姐",
+	}
+	for i, list := range [][]string{yes, no} {
+		for _, s := range list {
+			body := "這是一份隨手寫的筆記，內容很普通。\n" + s
+			_, err := see(t, "筆記.txt", []byte(body), false, noShot)
+			if errors.Is(err, ErrPrivate) != (i == 0) || i == 1 && err != nil {
+				t.Errorf("%q：%v", s, err)
+			}
+		}
+	}
+	// 文件和試算表裡的也算
+	x := zipped(t, map[string]string{"xl/sharedStrings.xml": "<sst><si><t>網站</t></si><si><t>帳號</t></si><si><t>密碼</t></si><si><t>abcdefgh</t></si></sst>"})
+	if _, err := see(t, "清單.xlsx", x, false, noShot); !errors.Is(err, ErrPrivate) {
+		t.Errorf("試算表：%v", err)
+	}
 }

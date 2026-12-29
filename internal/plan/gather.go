@@ -188,7 +188,7 @@ func Gather(ctx context.Context, root, home string, picks []Pick) (*Plan, error)
 					p.Near = append(p.Near, rel)
 				}
 			} else {
-				p.shut = append(p.shut, rel)
+				p.Shut = append(p.Shut, rel)
 				p.Folders = slices.DeleteFunc(p.Folders, func(f string) bool { return f == rel }) // 進去才發現讀不到
 			}
 		}
@@ -224,6 +224,7 @@ func Gather(ctx context.Context, root, home string, picks []Pick) (*Plan, error)
 
 // Settle 在 AI 挑完之後收尾：不放進不能動的資料夾、已經在抽屜裡的不用搬、內容完全相同的只收一份。
 func (p *Plan) Settle(ctx context.Context) error {
+	p.Refuse(p.Items)
 	home := func(it *Item) bool { return Fold(filepath.Dir(it.Rel)) == Fold(it.Drawer) }
 	bySize := map[int64][]found{}
 	byRel := map[string]*Item{}
@@ -232,10 +233,6 @@ func (p *Plan) Settle(ctx context.Context) error {
 			continue
 		}
 		it.Drawer = MatchFolder(it.Drawer, p.Folders) // AI 不知道有這個資料夾，名稱剛好一樣就沿用
-		if slices.ContainsFunc(p.shut, func(s string) bool { return Fold(s) == Fold(it.Drawer) }) {
-			it.Drawer, it.Reason = "", "「"+it.Drawer+"」不能放東西進去，先留在原地"
-			continue
-		}
 		path := filepath.Join(p.Root, it.Rel)
 		fi, err := os.Lstat(path)
 		if err != nil || it.Size == 0 || !it.Same(path, fi) || fsx.Dataless(fi) {

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +23,8 @@ import (
 
 	"baizigui/internal/ai"
 	"baizigui/internal/fsx"
+	"baizigui/internal/mover"
+	"baizigui/internal/plan"
 )
 
 const host = "127.0.0.1:4321"
@@ -545,5 +548,71 @@ func Test記住要不要播動畫(t *testing.T) {
 	call(s, "POST", "/api/settings", map[string]any{"provider": "openai", "still": true}, nil)
 	if !loadConfig(filepath.Join(s.opt.DataDir, "config.json")).Still || s.publicConfig()["still"] != true {
 		t.Error("沒記住不播動畫")
+	}
+}
+
+func Test不把檔案放進程式專案(t *testing.T) {
+	s, home := start(t)
+	d := filepath.Join(home, "d")
+	put(t, filepath.Join(d, "Design/package.json"), "{}")
+	put(t, filepath.Join(d, plan.Hold+"/go.mod"), "")
+	for _, n := range []string{"a.psd", "b.psd", "c.psd"} {
+		put(t, filepath.Join(d, n), n)
+	}
+	var out struct{ Plan plan.Plan }
+	w := call(s, "POST", "/api/plan", map[string]any{"path": d}, nil)
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 200 || !slices.Equal(out.Plan.Shut, []string{"Design"}) {
+		t.Fatalf("%v %s", err, w.Body)
+	}
+	// 畫面以外的要求硬要放也不行；待清理是自己開的，不受影響
+	w = call(s, "POST", "/api/apply", map[string]any{"plan": out.Plan.ID, "moves": []map[string]any{{"id": 1, "drawer": "Design"}, {"id": 2, "drawer": plan.Hold}, {"id": 3, "drawer": "圖"}}}, nil)
+	var res struct {
+		Moved  int
+		Failed []struct{ Name, Reason string }
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.Moved != 2 || len(res.Failed) != 1 || res.Failed[0].Name != "a.psd" || !strings.Contains(res.Failed[0].Reason, "程式專案") {
+		t.Fatalf("%v %s", err, w.Body)
+	}
+	if _, err := os.Lstat(filepath.Join(d, "a.psd")); err != nil {
+		t.Error(err)
+	}
+}
+
+func Test看得到更早的紀錄(t *testing.T) {
+	s, home := start(t)
+	d := filepath.Join(home, "d")
+	for i := range 32 {
+		put(t, filepath.Join(d, "a.psd"), "x")
+		p, err := plan.Sort(t.Context(), d, home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.mov.Apply(p, []mover.Move{{ID: 1, Drawer: fmt.Sprint("格", i)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(q string) (ids []string, more bool) {
+		var h struct {
+			Batches []mover.Batch
+			More    bool
+		}
+		if err := json.Unmarshal(call(s, "GET", "/api/history"+q, nil, nil).Body.Bytes(), &h); err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range h.Batches {
+			ids = append(ids, b.ID)
+		}
+		return ids, h.More
+	}
+	first, more := get("")
+	if len(first) != 30 || !more {
+		t.Fatalf("%d %v", len(first), more)
+	}
+	rest, more := get("?before=" + first[29])
+	if len(rest) != 2 || more || rest[0] >= first[29] {
+		t.Fatalf("%v %v", rest, more)
+	}
+	if w := call(s, "POST", "/api/undo", map[string]any{"batch": rest[1]}, nil); w.Code != 200 {
+		t.Error(w.Body)
 	}
 }

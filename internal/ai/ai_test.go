@@ -8,7 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -371,5 +374,38 @@ func TestRefine跨資料夾彙整只挑要的(t *testing.T) {
 	f = &fake{answers: []string{`{"drawers":[],"stay":[1]}`}}
 	if _, err := Refine(context.Background(), f, p, "偏好", nil); err != nil || f.asks[0].Files[0].Folder != "" || f.asks[0].Want != "" || f.rules[0] != system {
 		t.Errorf("%+v %v", f.asks[0], err)
+	}
+}
+
+func TestRefine不放進不能動的資料夾(t *testing.T) {
+	p := items(2)
+	p.Shut = []string{"網站"}
+	f := &fake{answers: []string{`{"drawers":[{"name":"網站","why":"網站","ids":[1]},{"name":"旅行","why":"旅行","ids":[2]}],"stay":[]}`}}
+	if _, err := Refine(context.Background(), f, p, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if p.Items[0].Drawer != "" || p.Items[1].Drawer != "旅行" || slices.Contains(f.asks[0].Existing, "網站") {
+		t.Errorf("%+v %+v %v", p.Items[0], p.Items[1], f.asks[0].Existing)
+	}
+}
+
+// 環境變數不能把金鑰帶去別的網址。
+func TestAnthropic只送官方網址(t *testing.T) {
+	hit := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit++; w.WriteHeader(401) }))
+	defer srv.Close()
+	t.Setenv("ANTHROPIC_BASE_URL", srv.URL)
+	var to *url.URL
+	stop := option.WithMiddleware(func(r *http.Request, _ option.MiddlewareNext) (*http.Response, error) {
+		to = r.URL
+		return nil, errors.New("不真的送出去")
+	})
+	pr := newAnthropic(Profile{Key: "k", Model: "m"}, stop)
+	_, _, _ = pr.Complete(context.Background(), "s", "{}", schema)
+	if to == nil || to.Scheme != "https" || to.Host != "api.anthropic.com" || hit != 0 {
+		t.Errorf("送去 %v，別的網址收到 %d 次", to, hit)
+	}
+	if v := os.Getenv("ANTHROPIC_BASE_URL"); v != "" {
+		t.Errorf("換登入憑證時還會用到 %s", v)
 	}
 }
