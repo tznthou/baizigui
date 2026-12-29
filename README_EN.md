@@ -155,7 +155,7 @@ Measured on GitHub's Mac (5 cores) and Windows (2 cores), alternating between 0.
 - It reads several folders at once. On both systems it asks for file details in batches.
 - Going back shows the last result right away, then rescans in the background and updates if anything changed.
 - The cost is memory: after viewing five or six large folders, the app itself went from 15 MB to 22 MB on the Mac and from 11 MB to 28 MB on Windows.
-- To measure it yourself: `python build/bench.py <old> <new> <work folder>`.
+- To measure it yourself: `python build/bench.py <work folder> old=<binary> new=<binary>`.
 
 ## Architecture
 

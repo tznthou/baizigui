@@ -12,32 +12,31 @@ import (
 // 記住最近看過的資料夾，切回去時先拿來顯示，畫面同時在背景重掃。
 // 只放記憶體，不寫進磁碟。最近用的那份一定留著，其他的加起來不超過上限。
 const (
-	shelfBytes = 8 << 20
+	shelfBytes = 2 << 20
 	shelfCount = 12
 	freshFor   = 2 * time.Second // 剛掃完的不必馬上再掃一次
 )
 
 type shot struct {
 	root     string
-	tree     *scan.Dir
-	cost     int64
+	tree     scan.Pack
 	at, used time.Time
 }
 
 // remember 收下剛掃好的結果，超過上限就丟掉最久沒用的。
-func (s *Server) remember(root string, t *scan.Dir) {
-	now, cost := time.Now(), t.Cost()
+func (s *Server) remember(root string, t scan.Pack) {
+	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.shots = slices.DeleteFunc(s.shots, func(x *shot) bool { return x.root == root })
-	s.shots = slices.Insert(s.shots, 0, &shot{root, t, cost, now, now}) // 時間一樣時，新的排前面
+	s.shots = slices.Insert(s.shots, 0, &shot{root, t, now, now}) // 時間一樣時，新的排前面
 	slices.SortStableFunc(s.shots, func(a, b *shot) int { return b.used.Compare(a.used) })
 	var sum int64
 	for i, x := range s.shots {
 		if i == 0 {
 			continue
 		}
-		if sum += x.cost; sum > shelfBytes || i >= shelfCount {
+		if sum += x.tree.Size(); sum > shelfBytes || i >= shelfCount {
 			clear(s.shots[i:])
 			s.shots = s.shots[:i]
 			break

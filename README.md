@@ -155,7 +155,7 @@ ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.co
 - 同時讀好幾個資料夾。兩個系統都改用一次問完一批檔案的讀法。
 - 切回看過的資料夾時，先顯示上次的結果，再到背景重掃。內容有變就自動換成新的。
 - 換來的代價是記憶體：連看 5、6 個大資料夾之後，程式本身在 Mac 上從 15 MB 變成 22 MB，在 Windows 上從 11 MB 變成 28 MB。
-- 想自己量：`python build/bench.py <舊版> <新版> <工作資料夾>`。
+- 想自己量：`python build/bench.py <工作資料夾> 舊版=<執行檔> 新版=<執行檔>`。
 
 ## 系統架構
 
