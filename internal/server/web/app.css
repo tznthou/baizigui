@@ -170,6 +170,24 @@ td button { border: 0; background: none; padding: 0; text-align: left; text-deco
 #ai-more { display: grid; gap: 6px; font-size: 15px; }
 .guard { border-left: 5px solid var(--brass-dark); background: var(--porcelain); padding: 12px 14px; margin-bottom: 14px; }
 
+/* 跨資料夾彙整：先挑範圍 */
+.how { border: 0; margin: 0; padding: 0; display: grid; gap: 4px; }
+.scope { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--porcelain); border: 1px solid var(--line); }
+.scopehead { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 12px 16px 10px; border-bottom: 1px solid var(--line); }
+.tree { list-style: none; flex: 1; min-height: 0; overflow: auto; }
+.tree li { display: grid; grid-template-columns: minmax(0, 1fr) 7em 5em; gap: 12px; align-items: baseline; border-bottom: 1px solid var(--mist-2); padding-right: 16px; }
+.tree li:not(.lock):hover { background: var(--mist); }
+.tree .check { padding: 8px 0 8px 16px; min-width: 0; }
+.tree .d1 .check { padding-left: 43px; } .tree .d2 .check { padding-left: 70px; } .tree .d3 .check { padding-left: 97px; }
+.tree .check span { overflow-wrap: anywhere; min-width: 0; }
+.tree .first .check span { font-weight: 600; }
+.tree .own .check span { color: var(--ink-2); }
+.tree .n { font-size: 14px; text-align: right; white-space: nowrap; }
+.tree .lock { color: var(--ink-2); grid-template-columns: minmax(0, 1fr); }
+.tree .lock .check { cursor: default; align-items: center; }
+.tree .lock svg { width: 17px; height: 17px; flex: none; }
+.scopefoot { padding: 10px 16px; border-top: 1px solid var(--line); font-size: 15px; }
+
 .link { border: 0; background: none; padding: 2px 4px; color: #0b5561; text-decoration: underline; text-underline-offset: 3px; font-size: 15px; text-align: left; justify-self: start; white-space: nowrap; }
 .link:hover { text-decoration-thickness: 2px; }
 .warn { color: var(--alert); font-size: 14px; }
@@ -195,6 +213,8 @@ td button { border: 0; background: none; padding: 0; text-align: left; text-deco
 .drawer .tag { background: var(--porcelain); color: var(--ink); font: 700 18px/1.3 var(--serif); padding: 3px 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 1px; }
 .drawer .num { font-size: 14px; }
 .drawer .new { color: var(--brass); font-size: 13px; }
+.drawer .from { font-size: 13px; line-height: 1.3; color: #fbecc4; }
+.cabinet.gather { grid-auto-rows: 150px; }
 .drawer::after { content: ""; position: absolute; bottom: 15px; width: 34px; height: 11px; border: 3px solid var(--brass); border-top: 0; border-radius: 0 0 17px 17px; }
 .drawer[aria-pressed=true] { transform: translateY(6px); background: var(--lacquer-3); box-shadow: inset 0 0 0 2px var(--brass), 0 -6px 0 #061c21; }
 .drawer.over { box-shadow: inset 0 0 0 4px var(--brass); }
@@ -222,6 +242,11 @@ td button { border: 0; background: none; padding: 0; text-align: left; text-deco
 .file b { font-weight: 500; display: block; overflow-wrap: anywhere; line-height: 1.4; }
 .file .why { display: block; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; line-height: 1.45; }
 .file b.old { color: var(--ink-2); font-size: 14px; }
+/* 彙整時照來源分段 */
+.src { display: flex; align-items: baseline; gap: 10px; padding: 6px 16px; background: var(--mist-2); border-bottom: 1px solid var(--line); font-size: 15px; position: sticky; top: 0; z-index: 1; }
+.src b { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.src span { white-space: nowrap; }
+.src .link { margin-left: auto; }
 /* 建議檔名：一張還沒貼上去的新籤 */
 .idea { display: flex; align-items: center; gap: 6px; margin: 3px 0; min-width: 0; }
 .slip { background: #fff; border: 1px solid var(--brass-dark); border-left-width: 4px; padding: 1px 8px; font: 700 15px/1.5 var(--serif); overflow-wrap: anywhere; min-width: 0; }
@@ -275,6 +300,9 @@ dialog::backdrop { background: rgb(8 32 38 / .6); }
   .flow .drawer::after { display: none; }
   .tiles { min-height: 60vh; flex: none; }
   .tray { min-height: 60vh; }
+  .scope { min-height: 50vh; }
+  .tree li { grid-template-columns: minmax(0, 1fr) auto; }
+  .tree li .n + .n { display: none; }
   .bar { position: sticky; bottom: 0; flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {

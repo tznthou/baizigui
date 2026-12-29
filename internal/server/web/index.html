@@ -59,7 +59,7 @@
   <section id="v-map" class="view map" hidden>
     <div class="maphead">
       <ol id="crumbs" class="crumbs" aria-label="目前位置"></ol>
-      <div class="seg" role="group" aria-label="顯示方式">
+      <div class="seg" id="seg" role="group" aria-label="顯示方式">
         <button id="as-map" aria-pressed="true">空間圖</button><button id="as-list" aria-pressed="false">清單</button>
       </div>
     </div>
@@ -68,6 +68,11 @@
         <div id="tiles" class="tiles"></div>
         <div id="table" class="tablewrap" hidden></div>
         <p id="readout" class="readout"></p>
+        <div id="scope" class="scope" hidden>
+          <div class="scopehead"><h3 id="scope-title">要一起看哪些資料夾？</h3><button type="button" id="scope-all" class="link">全選</button></div>
+          <ul id="tree" class="tree" aria-labelledby="scope-title"></ul>
+          <p id="scope-foot" class="scopefoot">沒勾的資料夾不會交給 AI，也不會被搬動。</p>
+        </div>
       </div>
       <div class="side">
         <p class="sum"><strong id="total"></strong><span id="count"></span><span id="fresh" class="muted" hidden>更新中…</span></p>
@@ -75,16 +80,24 @@
         <div id="guard" class="guard" hidden></div>
         <div id="actions">
           <h3>分抽屜</h3>
+          <fieldset class="how">
+            <legend class="sr">要分哪些檔案</legend>
+            <label class="check"><input type="radio" name="how" id="how-here" checked><span>只分這一層的散檔</span></label>
+            <label class="check"><input type="radio" name="how" id="how-deep"><span>連子資料夾一起彙整</span></label>
+          </fieldset>
           <p id="loose"></p>
-          <label class="check"><input type="checkbox" id="use-ai"><span>請 AI 判斷 <small id="ai-name"></small></span></label>
+          <label class="check" id="use-ai-row"><input type="checkbox" id="use-ai"><span>請 AI 判斷 <small id="ai-name"></small></span></label>
           <div id="ai-more" hidden>
-            <label for="pref">整理偏好（可留空）</label>
-            <textarea id="pref" rows="3" maxlength="1000" placeholder="例如：發票照年份分，課程講義放一起"></textarea>
+            <div id="pref-row"><label for="pref">整理偏好（可留空）</label>
+              <textarea id="pref" rows="3" maxlength="1000" placeholder="例如：發票照年份分，課程講義放一起"></textarea></div>
+            <div id="want-row" hidden><label for="want">想把什麼收在一起？</label>
+              <textarea id="want" rows="3" maxlength="1000" placeholder="例如：每家客戶的發票放一起，報價單也放一起"></textarea></div>
             <label class="check"><input type="checkbox" id="use-peek" aria-describedby="peek-who"><span>也看檔案內容，順便建議檔名</span></label>
             <p id="peek-who" class="muted"></p>
             <button type="button" id="peek-set" class="link" hidden>到設定選型號</button>
           </div>
           <button id="do-plan" class="btn main">看看怎麼分</button>
+          <p id="scope-sum" class="muted" role="status" hidden></p>
           <h3>騰出空間</h3>
           <p>找出這裡和子資料夾中內容相同的檔案，以及放超過 30 天的安裝檔。</p>
           <button id="do-clean" class="btn">找找看</button>

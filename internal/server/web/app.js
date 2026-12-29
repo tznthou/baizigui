@@ -4,7 +4,7 @@ const KINDS = { image: '圖片與設計', media: '影片與音訊', document: '�
 const PROVIDER = { anthropic: 'Claude', openai: 'OpenAI', gemini: 'Gemini', deepseek: 'DeepSeek', ollama: 'Ollama', custom: '自訂服務' };
 const VIEWS = ['home', 'busy', 'map', 'plan', 'done'];
 
-const st = { info: null, root: '', map: null, plan: null, open: null, picked: new Set(), extra: [], batch: null, abort: null, view: 'home' };
+const st = { info: null, root: '', map: null, plan: null, open: null, picked: new Set(), extra: [], batch: null, abort: null, view: 'home', scope: null, notes: [] };
 
 /* ---------- 通行碼 ---------- */
 // 放在這個分頁自己的 sessionStorage，不用 cookie：cookie 會一起送給 127.0.0.1 上其他連接埠的網站。
@@ -221,8 +221,8 @@ function setMap(m) {
   $('guard').hidden = !m.guard;
   $('guard').textContent = m.guard;
   $('actions').hidden = !!m.guard;
-  $('loose').textContent = m.loose ? `這一層有 ${num(m.loose)} 個散落的檔案。子資料夾不會被動到。` : '這一層沒有散落的檔案，不用分了。';
-  $('do-plan').disabled = !m.loose;
+  if (st.scope && st.scope.path !== m.path) st.scope = null; // 換了資料夾，勾好的範圍就不算數
+  drawScope();
   $('readout').textContent = m.tiles.length ? '把游標移到色塊上看完整名稱，點資料夾可以走進去。' : '';
   drawTable();
 }
@@ -311,22 +311,97 @@ let raf = 0;
 new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(drawTiles); }).observe($('tiles'));
 async function reveal(path) { try { await api('reveal', { path }); } catch (e) { toast(e.message); } }
 
+/* ---------- 跨資料夾彙整：挑範圍 ---------- */
+// st.scope 有值就是「連子資料夾一起彙整」。rows 是由上往下的資料夾，on 是勾起來的列。
+// 只記最底下的列；上層打勾等於底下全勾，才不會說不清楚勾了什麼。
+const below = (rows, i) => { let j = i + 1; while (j < rows.length && rows[j].depth > rows[i].depth) j++; return rows.slice(i + 1, j); };
+const under = (rows, i) => below(rows, i).filter((r) => r.leaf);
+$('how-deep').onchange = async () => {
+  const path = st.map.path;
+  const r = await work('正在看有哪些資料夾', (s, job) => api('folders', { path }, s, job), { calm: true });
+  if (r) {
+    r.folders.forEach((x, i) => { x.i = i; x.leaf = !x.lock && !below(r.folders, i).some((y) => !y.lock); });
+    st.scope = { path, rows: r.folders, more: r.more, max: r.max, on: new Set() };
+    show('map');
+  }
+  drawScope();
+  $(st.scope ? 'how-deep' : 'how-here').focus({ preventScroll: true });
+};
+$('how-here').onchange = () => { st.scope = null; drawScope(); drawTiles(); };
+function drawScope() {
+  const s = st.scope, m = st.map, list = $('as-list').getAttribute('aria-pressed') === 'true';
+  $('how-deep').checked = !!s; $('how-here').checked = !s;
+  $('scope').hidden = !s; $('seg').hidden = !!s;
+  $('tiles').hidden = !!s || list; $('table').hidden = !!s || !list; $('readout').hidden = !!s || list;
+  $('loose').hidden = !!s; $('use-ai-row').hidden = !!s; $('scope-sum').hidden = !s;
+  $('pref-row').hidden = !!s; $('want-row').hidden = !s;
+  $('ai-more').hidden = !s && !$('use-ai').checked;
+  $('do-plan').textContent = s ? '看看怎麼彙整' : '看看怎麼分';
+  syncPeek();
+  if (!s) {
+    $('loose').textContent = m.loose ? `這一層有 ${num(m.loose)} 個散落的檔案。子資料夾不會被動到。` : '這一層沒有散落的檔案，不用分了。想整理子資料夾裡的檔案，選「連子資料夾一起彙整」。';
+    $('do-plan').disabled = !m.loose;
+    return;
+  }
+  if (s.drawn) return; // 只是背景更新，勾選和捲動位置都留著
+  s.drawn = true;
+  $('scope-foot').textContent = s.more ? `資料夾太多，還有 ${num(s.more)} 個沒列出來。可以先走進其中一個資料夾再彙整。` : '沒勾的資料夾不會交給 AI，也不會被搬動。';
+  $('scope-all').hidden = !s.rows.some((r) => r.leaf);
+  $('tree').replaceChildren(...(s.rows.length ? s.rows.map((r) => {
+    const cls = `d${r.depth}${r.depth ? '' : ' first'}${r.own ? ' own' : ''}${r.lock ? ' lock' : ''}`;
+    if (r.lock) return el('li', { class: cls }, el('div', { class: 'check' }, lockIcon(), el('span', {}, `${r.name}（${r.lock}，不能選）`)));
+    return el('li', { class: cls }, el('label', { class: 'check' }, el('input', { type: 'checkbox', value: String(r.i), 'aria-label': `${r.own && r.rel !== '.' ? r.rel + ' ' : ''}${r.name}，${num(r.files)} 個檔案`, onchange: (e) => {
+      for (const x of r.leaf ? [r] : under(s.rows, r.i)) e.target.checked ? s.on.add(x.i) : s.on.delete(x.i);
+      sumScope();
+    } }), el('span', {}, r.name)), el('span', { class: 'n' }, `${num(r.files)} 個檔案`), el('span', { class: 'n' }, size(r.bytes)));
+  }) : [el('li', { class: 'lock' }, el('div', { class: 'check' }, el('span', {}, '這裡沒有可以搬的檔案。')))]));
+  sumScope();
+}
+function lockIcon() {
+  const ns = 'http://www.w3.org/2000/svg', v = document.createElementNS(ns, 'svg'), u = document.createElementNS(ns, 'use');
+  u.setAttribute('href', '#i-lock'); v.append(u); return v;
+}
+$('scope-all').onclick = () => {
+  const s = st.scope, leaves = s.rows.filter((r) => r.leaf), all = s.on.size < leaves.length;
+  s.on = new Set(all ? leaves.map((r) => r.i) : []);
+  sumScope();
+};
+function sumScope() {
+  const s = st.scope, leaves = s.rows.filter((r) => r.leaf);
+  for (const box of $('tree').querySelectorAll('input')) {
+    const r = s.rows[Number(box.value)], part = r.leaf ? [r] : under(s.rows, r.i), n = part.filter((x) => s.on.has(x.i)).length;
+    box.checked = n > 0 && n === part.length; box.indeterminate = n > 0 && n < part.length;
+  }
+  $('scope-all').textContent = s.on.size && s.on.size === leaves.length ? '全部不選' : '全選';
+  const files = leaves.reduce((a, r) => a + (s.on.has(r.i) ? r.files : 0), 0), over = files > s.max;
+  $('scope-sum').className = over ? 'warn' : 'muted';
+  $('scope-sum').textContent = !leaves.length ? '' : !files ? '先勾要一起看的資料夾。' : over ? `勾了 ${num(files)} 個檔案，一次最多 ${num(s.max)} 個，請少勾幾個資料夾。` : `勾了 ${num(files)} 個檔案。你沒提到的會留在原地。`;
+  $('do-plan').disabled = !files || over;
+}
+
 /* ---------- 提案 ---------- */
 const STAY = '';
 async function makePlan(kind) {
-  const path = st.map.path, useAI = $('use-ai').checked;
+  const path = st.map.path, scope = kind === 'sort' ? st.scope : null, useAI = !!scope || $('use-ai').checked, want = $('want').value;
+  if (scope && !want.trim()) { toast('先寫想把什麼收在一起，AI 才知道要挑哪些檔案。'); $('want').focus(); return; }
+  const picks = scope ? scope.rows.filter((r) => scope.on.has(r.i)).map((r) => ({ rel: r.rel, deep: !r.own })) : undefined;
   const text = kind === 'clean' ? '正在比對檔案內容' : useAI ? '正在請 AI 判斷' : '正在分類';
-  const r = await work(text, (s, job) => (kind === 'clean' ? api('clean', { path }, s, job) : api('plan', { path, useAI, peek: useAI && $('use-peek').checked, preference: $('pref').value }, s, job)), { flow: {} });
+  const r = await work(text, (s, job) => (kind === 'clean' ? api('clean', { path }, s, job) : api('plan', { path, useAI, peek: useAI && $('use-peek').checked, preference: $('pref').value, want, picks }, s, job)), { flow: {} });
   if (!r) return;
   st.plan = r.plan; st.picked.clear(); st.extra = [];
   const notes = [...r.plan.notes];
   if (r.peekError) notes.unshift(`內容沒有看完：${r.peekError}。沒看到的檔案只看檔名。`);
-  if (r.aiError) notes.unshift(`${r.aiError}。沒判斷到的檔案先用內建規則分。`);
+  if (r.aiError) notes.unshift(`${r.aiError}。沒判斷到的檔案${scope ? '留在原地' : '先用內建規則分'}。`);
   else if (r.usage && r.usage.in) notes.push(`AI 用量：讀 ${num(r.usage.in)}、寫 ${num(r.usage.out)} 個 token。`);
   if (r.plan.truncated) notes.push(`一次最多處理 3,000 個檔案，還有 ${num(r.plan.truncated)} 個這次沒列出。`);
   if (r.plan.skipped) notes.push(`略過 ${num(r.plan.skipped)} 個還在下載、是捷徑或讀不到的項目。`);
-  $('plan-note').textContent = vis(notes.join(' '));
-  $('plan-note').hidden = !notes.length;
+  st.notes = notes;
+  if (scope && !r.plan.items.some((i) => i.drawer !== STAY)) {
+    st.plan = null;
+    show('map');
+    toast(r.aiError ? `${r.aiError}。沒有挑到要收的檔案。` : '沒有找到需要搬的檔案。換個說法，或多勾幾個資料夾試試。');
+    return;
+  }
   if (!r.plan.items.length) {
     show('map');
     toast(kind === 'clean' ? '沒有找到重複的檔案或放很久的安裝檔，這裡很乾淨。' : '這一層沒有可以分的檔案。');
@@ -351,6 +426,39 @@ function groups() {
   for (const n of st.extra) if (!m.has(n)) m.set(n, { name: n, items: [], bytes: 0 });
   if (!m.has(STAY)) m.set(STAY, { name: STAY, items: [], bytes: 0 });
   return [...m.values()].sort((a, b) => (a.name === STAY) - (b.name === STAY) || b.items.length - a.items.length || a.name.localeCompare(b.name, 'zh-Hant'));
+}
+const HOLD = '待清理';
+const isGather = () => st.plan.kind === 'gather';
+const dirOf = (it) => it.rel.slice(0, Math.max(0, it.rel.length - it.name.length - 1)); // 原本的資料夾；放在最外層時是空字串
+const place = (d) => (d ? d.split(st.info.sep).join('／') : '最外層');
+const newName = (it) => it.rename || (it.auto && !it.plain ? it.auto : '');
+/* 不同資料夾的同名檔案收到同一格，只編號的話看不出是誰的，所以加上原資料夾的名稱。
+   名稱還是一樣就再往上加一層。使用者改過或說要用原檔名的不動。 */
+function autoNames() {
+  if (!isGather()) return;
+  const cells = new Map();
+  for (const it of st.plan.items) {
+    it.auto = '';
+    if (it.drawer === STAY) continue;
+    const k = it.drawer + '\n' + fold(it.rename || it.name);
+    cells.set(k, [...(cells.get(k) || []), it]);
+  }
+  for (const same of cells.values()) {
+    if (same.length < 2) continue;
+    let todo = same.filter((it) => !it.rename && dirOf(it));
+    for (let up = 1; todo.length && up <= 4; up++) {
+      const tag = (it) => dirOf(it).split(st.info.sep).slice(-up).join(' ');
+      const seen = new Map();
+      for (const it of todo) seen.set(fold(tag(it)), (seen.get(fold(tag(it))) || 0) + 1);
+      const again = [];
+      for (const it of todo) {
+        if (seen.get(fold(tag(it))) > 1 && up < 4 && dirOf(it).split(st.info.sep).length > up) { again.push(it); continue; }
+        const ext = extOf(it.name), stem = ext ? it.name.slice(0, -ext.length) : it.name;
+        it.auto = checkFile(`${stem}（${tag(it)}）`, it.name)[0] || ''; // 太長或不合格就讓搬的時候編號
+      }
+      todo = again;
+    }
+  }
 }
 const title = (n) => (n === STAY ? '留在原地' : n);
 const fold = (s) => s.normalize('NFC').toLowerCase();
@@ -380,13 +488,22 @@ function drawPlan() {
   const back = holdFocus();
   const gs = groups(), clean = st.plan.kind === 'clean';
   if (!gs.some((g) => g.name === st.open)) st.open = gs[0].name;
-  const moving = st.plan.items.filter((i) => i.drawer !== STAY), named = st.plan.items.filter((i) => i.rename).length, bytes = moving.reduce((s, i) => s + i.alloc, 0);
-  $('plan-title').textContent = clean ? `找到 ${num(st.plan.items.length)} 個可以清掉的檔案` : `${num(st.plan.items.length)} 個檔案，這樣分好嗎？`;
-  $('plan-sub').textContent = clean ? `會先移到「待清理」，不會刪除。確認用不到後，由你在${onWin() ? '檔案總管' : ' Finder '}刪掉。` : '點抽屜看內容，把檔案拖到別的抽屜就能改。';
+  autoNames();
+  const gather = isGather(), notes = [...st.notes];
+  const moving = st.plan.items.filter((i) => i.drawer !== STAY), named = st.plan.items.filter(newName).length, own = st.plan.items.filter((i) => i.rename).length, bytes = moving.reduce((s, i) => s + i.alloc, 0);
+  const tagged = st.plan.items.filter((i) => i.auto && !i.plain && !i.rename).length;
+  if (tagged) notes.unshift(`有 ${num(tagged)} 個檔案和別的資料夾裡的同名，已經加上原資料夾的名稱，搬完才分得出來。`);
+  $('plan-note').textContent = vis(notes.join(' '));
+  $('plan-note').hidden = !notes.length;
+  $('plan-back').textContent = gather ? '回去改範圍' : '回空間圖';
+  $('cabinet').classList.toggle('gather', gather);
+  $('plan-title').textContent = gather ? `${num(moving.length)} 個檔案，這樣彙整好嗎？` : clean ? `找到 ${num(st.plan.items.length)} 個可以清掉的檔案` : `${num(st.plan.items.length)} 個檔案，這樣分好嗎？`;
+  $('plan-sub').textContent = clean ? `會先移到「待清理」，不會刪除。確認用不到後，由你在${onWin() ? '檔案總管' : ' Finder '}刪掉。` : (gather ? `抽屜會開在「${vis(st.plan.root.split(st.info.sep).filter(Boolean).pop() || st.plan.root)}」底下。` : '') + '點抽屜看內容，把檔案拖到別的抽屜就能改。';
   $('cabinet').replaceChildren(...gs.map((g) => {
     const isNew = g.name !== STAY && !st.plan.folders.includes(g.name) && !clean;
     const b = el('button', { class: 'drawer' + (g.name === STAY ? ' stay' : ''), 'aria-pressed': String(g.name === st.open), title: title(g.name), onclick: () => { st.open = b.dataset.drawer; st.picked.clear(); drawPlan(); } },
-      el('span', { class: 'tag' }, title(g.name)), el('span', { class: 'num' }, `${num(g.items.length)} 個・${size(g.bytes)}`), isNew ? el('span', { class: 'new' }, '新抽屜') : null);
+      el('span', { class: 'tag' }, title(g.name)), el('span', { class: 'num' }, `${num(g.items.length)} 個・${size(g.bytes)}`),
+      gather && g.name !== STAY && g.items.length ? el('span', { class: 'from' }, g.items.every((i) => i.keep) ? '內容相同的複本' : `來自 ${num(new Set(g.items.map(dirOf)).size)} 個資料夾`) : null, isNew ? el('span', { class: 'new' }, '新抽屜') : null);
     b.dataset.drawer = g.name;
     b.addEventListener('dragover', (e) => { e.preventDefault(); b.classList.add('over'); });
     b.addEventListener('dragleave', () => b.classList.remove('over'));
@@ -396,10 +513,10 @@ function drawPlan() {
   drawTray(gs.find((g) => g.name === st.open));
   const n = new Set(moving.map((i) => i.drawer)).size;
   const ideas = st.plan.items.filter((i) => i.suggest && !i.rename).length;
-  $('take-all').hidden = !ideas && !named;
+  $('take-all').hidden = !ideas && !own;
   $('take-all').textContent = ideas ? `採用全部 ${num(ideas)} 個檔名建議` : '全部用回原檔名';
   $('take-all').onclick = () => { take(st.plan.items, ideas > 0); };
-  $('bar-text').textContent = moving.length ? (clean ? `會移動 ${num(moving.length)} 個檔案，刪掉後最多騰出 ${size(bytes)}。` : `會移動 ${num(moving.length)} 個檔案${named ? `，改 ${num(named)} 個檔名` : ''}，其他留在原地。搬完可以復原。`) : named ? `會改 ${num(named)} 個檔名，檔案留在原地。改完可以復原。` : '目前沒有要移動的檔案。';
+  $('bar-text').textContent = moving.length ? (clean ? `會移動 ${num(moving.length)} 個檔案，刪掉後最多騰出 ${size(bytes)}。` : `${gather ? `會從 ${num(new Set(moving.map(dirOf)).size)} 個資料夾搬出` : '會移動'} ${num(moving.length)} 個檔案${named ? `，改 ${num(named)} 個檔名` : ''}，其他留在原地。${gather ? '不會刪除任何檔案，' : ''}搬完可以復原。`) : named ? `會改 ${num(named)} 個檔名，檔案留在原地。改完可以復原。` : '目前沒有要移動的檔案。';
   $('apply').textContent = clean ? '移到待清理' : n ? `收進 ${num(n)} 個抽屜` : named ? '改檔名' : '收進抽屜';
   $('apply').disabled = !moving.length && !named;
   back()?.focus({ preventScroll: true });
@@ -408,7 +525,8 @@ function drawPlan() {
 function dragIds(e) { return e.dataTransfer.getData('text/plain').split(',').map(Number).filter(Boolean); }
 function moveTo(ids, drawer) {
   const set = new Set(ids);
-  for (const it of st.plan.items) if (set.has(it.id)) it.drawer = drawer;
+  // 本來就在那個資料夾裡的，留著就好，不用搬
+  for (const it of st.plan.items) if (set.has(it.id)) it.drawer = isGather() && drawer && fold(dirOf(it)) === fold(drawer) ? STAY : drawer;
   st.picked.clear();
   drawPlan();
 }
@@ -439,10 +557,12 @@ function checkFile(stem, old) {
   return [full, null];
 }
 function naming(it, li) {
-  if (!it.suggest) return null;
-  if (!it.rename) return el('p', { class: 'idea' }, el('span', { class: 'slip' }, it.suggest), el('button', { class: 'link', 'aria-label': `採用檔名 ${it.suggest}`, onclick: () => take([it], true) }, '採用'));
-  const ext = extOf(it.name);
-  const box = el('input', { class: 'newname', value: ext ? it.rename.slice(0, -ext.length) : it.rename, 'aria-label': `${it.name} 的新檔名`, maxlength: '80',
+  const now = newName(it), idea = it.suggest && !it.rename ? it.suggest : it.auto && !now ? it.auto : '';
+  // 採用的是自動加的名稱時，記成「不要用原檔名」就好，換抽屜後才會跟著重算
+  const slip = idea ? el('p', { class: 'idea' }, el('span', { class: 'slip' }, idea), el('button', { class: 'link', 'aria-label': `採用檔名 ${idea}`, onclick: () => { it.plain = false; if (idea === it.suggest) take([it], true); else redraw(); } }, '採用')) : null;
+  if (!now) return slip;
+  const ext = extOf(it.name), undo = () => { it.plain = true; take([it], false); };
+  const box = el('input', { class: 'newname', value: ext ? now.slice(0, -ext.length) : now, 'aria-label': `${it.name} 的新檔名`, maxlength: '80',
     // 在框裡選字時不要變成拖動整列
     onfocus: () => { li().draggable = false; }, onblur: () => { li().draggable = true; },
     onkeydown: commit,
@@ -450,10 +570,11 @@ function naming(it, li) {
       const [n, bad] = checkFile(e.target.value, it.name);
       flag(e.target, bad);
       if (bad) return;
-      if (fold(n) === fold(it.name)) { take([it], false); return; }
+      if (fold(n) === fold(it.name)) { undo(); return; }
       it.rename = n;
+      if (isGather()) redraw(); // 別的檔案可能因此不再同名，或變成同名
     } });
-  return el('p', { class: 'idea' }, box, el('span', {}, ext), el('button', { class: 'link', 'aria-label': `${it.name} 用回原檔名`, onclick: () => take([it], false) }, '用原檔名'));
+  return el('div', {}, el('p', { class: 'idea' }, box, el('span', {}, ext), el('button', { class: 'link', 'aria-label': `${it.name} 用回原檔名`, onclick: undo }, '用原檔名')), slip);
 }
 function checkName(raw, self) {
   const n = raw.trim().normalize('NFC');
@@ -535,7 +656,7 @@ function drawTray(g) {
     all.indeterminate = st.picked.size > 0 && !all.checked;
     for (const c of list.querySelectorAll('input')) c.checked = st.picked.has(Number(c.value));
   };
-  const lock = g.name === STAY || clean;
+  const gather = isGather(), lock = g.name === STAY || clean || (gather && g.name === HOLD);
   const name = lock ? el('h3', {}, title(g.name))
     : el('input', { class: 'name', value: g.name, 'aria-label': '抽屜名稱', maxlength: '40', onchange: (e) => rename(g.name, e.target), onkeydown: (e) => commit(e, () => $('cabinet').querySelector('[aria-pressed=true]')?.focus()) });
   const drop = lock || !g.items.length ? null : el('button', { class: 'btn', onclick: () => moveTo(g.items.map((i) => i.id), STAY) }, '這格不收');
@@ -548,16 +669,25 @@ function drawTray(g) {
     }
     const li = el('li', { class: 'file', draggable: true },
       el('input', { type: 'checkbox', value: String(it.id), 'aria-label': '勾選 ' + it.name, onchange: (e) => { e.target.checked ? st.picked.add(it.id) : st.picked.delete(it.id); sync(); } }),
-      pic, el('div', {}, el('b', { class: it.rename ? 'old' : '' }, clean ? it.rel : it.name), naming(it, () => li), it.about ? el('span', { class: 'why' }, '內容：' + it.about) : null, el('span', { class: 'why' }, (it.source === 'ai' ? 'AI：' : '') + it.reason)), el('span', { class: 'size' }, size(it.size)));
+      pic, el('div', {}, el('b', { class: newName(it) ? 'old' : '' }, clean ? it.rel : it.name), naming(it, () => li), it.about ? el('span', { class: 'why' }, '內容：' + it.about) : null, el('span', { class: 'why' }, (it.source === 'ai' ? 'AI：' : '') + it.reason)), el('span', { class: 'size' }, size(it.size)));
     li.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', (st.picked.has(it.id) ? [...st.picked] : [it.id]).join(',')); e.dataTransfer.effectAllowed = 'move'; });
     return li;
   };
-  let shown = 0;
+  // 彙整時照原本的資料夾分段，一眼看出是從哪裡收來的
+  const head = (d) => {
+    const part = g.items.filter((i) => dirOf(i) === d);
+    return el('li', { class: 'src' }, el('b', {}, place(d)), el('span', { class: 'muted' }, `${num(part.length)} 個`),
+      g.name === STAY ? null : el('button', { class: 'link', 'aria-label': `${place(d)} 的不收`, onclick: () => moveTo(part.map((i) => i.id), STAY) }, '這個資料夾的不收'));
+  };
+  let shown = 0, last = null;
   const more = (n) => {
     const part = g.items.slice(shown, shown + n);
     shown += part.length; tray.shown = shown;
     list.querySelector('.more')?.remove();
-    list.append(...part.map(row));
+    for (const it of part) {
+      if (gather && dirOf(it) !== last) { last = dirOf(it); list.append(head(last)); }
+      list.append(row(it));
+    }
     if (shown < g.items.length) list.append(el('li', { class: 'more file' }, el('button', { class: 'btn', style: 'grid-column:1/-1', onclick: () => more(PAGE) }, `再看 ${num(Math.min(PAGE, g.items.length - shown))} 個`)));
     sync();
   };
@@ -570,15 +700,16 @@ function drawTray(g) {
 $('apply').onclick = async () => {
   const wrong = $('tray').querySelector('[aria-invalid]');
   if (wrong) { wrong.focus(); toast(wrong.dataset.why); return; }
-  const moves = st.plan.items.filter((i) => i.drawer !== STAY || i.rename).map((i) => ({ id: i.id, drawer: i.drawer, name: i.rename || '' }));
+  const moves = st.plan.items.filter((i) => i.drawer !== STAY || i.rename).map((i) => ({ id: i.id, drawer: i.drawer, name: newName(i) }));
   const kind = st.plan.kind;
   const r = await work('正在收進抽屜', (_, job) => api('apply', { plan: st.plan.id, moves }, undefined, job), { cancel: false, flow: {} });
   if (r) finish(r, kind);
 };
 function finish(r, kind) {
   st.batch = r.batch;
+  st.scope = null; // 檔案換位置了，勾好的範圍要重新看
   $('done-title').textContent = r.moved ? (kind === 'clean' ? `${num(r.moved)} 個檔案移到「待清理」了` : kind === 'undo' ? `${num(r.moved)} 個檔案回到原位了` : r.drawers ? `${num(r.moved - r.stayed)} 個檔案收進 ${num(r.drawers)} 個抽屜了` : `改好 ${num(r.renamed)} 個檔名了`) : '沒有移動任何檔案';
-  $('done-sub').textContent = kind === 'clean' && r.moved ? `確認用不到後，${onWin() ? '到檔案總管把「待清理」丟進資源回收筒並清空' : '到 Finder 把「待清理」丟進垃圾桶'}，最多騰出 ${size(r.bytes)}。` : kind === 'undo' || !r.moved ? '' : (r.renamed && r.drawers ? `改了 ${num(r.renamed)} 個檔名。` : '') + '不滿意的話可以全部復原，之後也能在「紀錄」裡復原。';
+  $('done-sub').textContent = kind === 'clean' && r.moved ? `確認用不到後，${onWin() ? '到檔案總管把「待清理」丟進資源回收筒並清空' : '到 Finder 把「待清理」丟進垃圾桶'}，最多騰出 ${size(r.bytes)}。` : kind === 'undo' || !r.moved ? '' : (r.renamed && r.drawers ? `改了 ${num(r.renamed)} 個檔名。` : '') + (kind === 'gather' ? '原本的資料夾都還在，搬空了也不會刪。' : '') + '不滿意的話可以全部復原，之後也能在「紀錄」裡復原。';
   $('done-fail').replaceChildren(...(r.failed.length ? [el('p', {}, `有 ${num(r.failed.length)} 個沒有搬：`), el('ul', { class: 'fails' }, ...r.failed.map((f) => el('li', {}, `${f.name}：${f.reason}`)))] : []));
   $('done-undo').hidden = kind === 'undo' || !r.moved;
   show('done');
@@ -596,7 +727,7 @@ $('open-history').onclick = async () => {
   let h;
   try { h = await api('history'); } catch (e) { toast(e.message); return; }
   $('his').replaceChildren(...(h.length ? h.map((b) => el('div', { class: 'his' },
-    el('div', {}, el('p', {}, pretty(b.root)), el('p', { class: 'muted' }, `${new Date(b.time).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })}，${b.kind === 'clean' ? '移到待清理' : '整理'} ${num(b.moved)} 個`)),
+    el('div', {}, el('p', {}, pretty(b.root)), el('p', { class: 'muted' }, `${new Date(b.time).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })}，${{ clean: '移到待清理', gather: '跨資料夾彙整' }[b.kind] || '整理'} ${num(b.moved)} 個`)),
     b.undone || !b.pending ? el('span', { class: 'muted' }, '已復原') : el('button', { class: 'btn', onclick: () => { $('d-history').close(); undo(b.id); } }, b.pending < b.moved ? `復原剩下 ${num(b.pending)} 個` : '復原'),
   )) : [el('p', {}, '還沒有整理過。每次搬動都會記在這裡，隨時可以復原。')]));
   $('d-history').showModal();
@@ -648,8 +779,8 @@ for (const r of document.getElementsByName('s-peek')) r.onchange = () => { $('s-
 function syncPeek() {
   const s = st.info.settings, on = $('use-peek').checked, out = s.peekTo && s.peekTo === s.provider;
   $('peek-who').className = on && out ? 'warn' : 'muted';
-  $('peek-who').textContent = !on ? '會送出檔名、大小、日期和子資料夾名稱，不送檔案內容。'
-    : out ? `檔案開頭的文字和縮小的圖片會傳給 ${PROVIDER[s.provider]}。密碼、金鑰和設定檔不看。`
+  $('peek-who').textContent = !on ? (st.scope ? `勾選範圍裡的檔名、大小、日期和資料夾名稱會送給${s.provider === 'custom' ? '自訂服務' : ` ${PROVIDER[s.provider]}`}，不送檔案內容。` : '會送出檔名、大小、日期和子資料夾名稱，不送檔案內容。')
+    : out ? `檔案開頭的文字和縮小的圖片${st.scope ? '，還有資料夾名稱，' : ''}會傳給 ${PROVIDER[s.provider]}。密碼、金鑰和設定檔不看。`
     : s.peekModel ? `由這台電腦上的 ${s.peekModel} 看內容和分抽屜，什麼都不會傳出去。一個檔案可能要好幾秒。密碼、金鑰和設定檔不看。`
     : '內容只給這台電腦上的模型看，但還沒選型號。';
   $('peek-set').hidden = !on || !!out || !!s.peekModel;
@@ -660,7 +791,7 @@ function syncAI(was) {
   const s = st.info.settings;
   if (!was || was.useAI !== s.useAI) $('use-ai').checked = s.useAI;
   if (!was) $('use-peek').checked = s.peek;
-  $('ai-more').hidden = !$('use-ai').checked; syncPeek();
+  $('ai-more').hidden = !st.scope && !$('use-ai').checked; syncPeek();
   $('ai-name').textContent = s.profiles[s.provider].model || PROVIDER[s.provider];
 }
 $('open-settings').onclick = () => { drafts = {}; $('s-use').checked = st.info.settings.useAI; $('s-motion').checked = !st.info.settings.still; $('s-peek-model').value = st.info.settings.peekModel; unpick('s-peek-model'); fillSettings(st.info.settings.provider); $('d-settings').showModal(); };
@@ -717,7 +848,7 @@ $('quit').onclick = async () => {
   $('v-home').querySelector('.deco').append(...['相片', '發票', '講義', '截圖', '合約', '影片', '安裝檔', '設計稿', '其他'].map((t) => el('div', { class: 'drawer' }, el('span', { class: 'tag' }, t))));
   try { await redeem(); st.info = await api('state'); } catch (e) { toast(e.message); return; }
   if (onWin()) $('path').placeholder = `輸入資料夾路徑，例如 ${st.info.home}\\Downloads`;
-  $('pref').value = st.info.settings.preference || '';
+  $('pref').value = st.info.settings.preference || ''; $('want').value = st.info.settings.want || '';
   $('places').replaceChildren(...st.info.places.map((p) => { const b = el('button', { onclick: () => st.abort || openFolder(p.path) }, p.name); b.dataset.path = p.path; return b; }));
   syncAI();
   watch();

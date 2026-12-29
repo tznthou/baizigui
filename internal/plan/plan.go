@@ -53,13 +53,16 @@ type Item struct {
 // Plan 是一份提案。
 type Plan struct {
 	ID        string   `json:"id"`
-	Kind      string   `json:"kind"` // sort 或 clean
+	Kind      string   `json:"kind"` // sort、gather 或 clean
 	Root      string   `json:"root"`
 	Items     []*Item  `json:"items"`
 	Folders   []string `json:"folders"` // Root 底下既有的資料夾
 	Truncated int      `json:"truncated"`
 	Skipped   int      `json:"skipped"`
 	Notes     []string `json:"notes"`
+
+	Near []string `json:"-"` // 彙整時，勾選範圍碰到的那幾個。AI 只會知道這些，不會知道沒勾的
+	shut []string // Root 底下不能動的資料夾，也不能把檔案放進去
 }
 
 // Same 判斷 path 上的檔案是不是還是提案當下的那一個。

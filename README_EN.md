@@ -29,6 +29,7 @@ Sorting works offline with built-in rules. Connect an AI and it can also read me
 |---------|--------------|
 | **Space map** | Bigger block, more disk used. Click a folder to go inside |
 | **Drawers** | Proposes subfolders for the loose files at the top level of a folder |
+| **Gather across folders** | Tick some subfolders, say what belongs together, and the AI picks the matching files into one drawer |
 | **Look inside** | Let the AI read images and documents before sorting. By default only a model on your own computer sees them |
 | **Better names** | Suggests a clearer file name after looking inside. Nothing is renamed until you accept, and you can edit the suggestion first |
 | **Watch it happen** | Files fly into their drawers, or back out, as the AI sorts, the app moves or you undo. Skip it, or turn it off in settings |
@@ -43,9 +44,10 @@ Sorting works offline with built-in rules. Connect an AI and it can also read me
 
 - **Replace Finder or File Explorer.** It shows space and files loose items. Open your files wherever you do now.
 - **Delete anything.** Duplicates only move to the clean-up folder. Emptying it is your call.
-- **Overwrite a file.** Name clashes get a number.
+- **Overwrite a file.** Name clashes get a number. When gathering across folders they get the original folder's name instead, so you can still tell them apart.
+- **Open subfolders on its own.** It normally sorts only loose files at the top level. Subfolders join in only when you tick them. The rest stay put, and the AI is not told about them.
 - **Touch places that break when moved.** System folders, app internals, hidden folders and code projects are view-only.
-- **Send file contents out on its own.** Normally an AI gets names, sizes, dates, subfolder names and any sorting preference you type in. If you turn on looking inside, contents go only to a model on your computer. Sending them to a cloud service is a choice you make in settings. Full paths are never sent.
+- **Send file contents out on its own.** Normally an AI gets names, sizes, dates, subfolder names and any sorting preference you type in. Gathering across folders also sends the folder each file sits in, such as `2026/Acme`. If you turn on looking inside, contents go only to a model on your computer. Sending them to a cloud service is a choice you make in settings. Full paths are never sent.
 - **Read passwords or keys.** Files that look like passwords or keys, and config formats such as JSON and YAML, are not shown even to a local model. This relies on rules, so it can miss some.
 
 ## Install
@@ -105,6 +107,18 @@ Keys are stored unencrypted under your own account:
 |--------|----------|
 | Mac | `~/Library/Application Support/Baizigui/config.json` |
 | Windows | `%LocalAppData%\Baizigui\config.json` |
+
+### Gather across folders
+
+1. Open the folder that contains the ones you want to gather from, then choose 連子資料夾一起彙整 (gather subfolders too) on the right.
+2. Tick the folders to include. Code projects, apps and unreadable folders can't be ticked.
+3. Say what belongs together, such as "all client invoices in one place, quotes in another", and press 看看怎麼彙整 (show me the plan).
+4. Review the proposal. Files are listed under their original folder, and you can drop a whole folder at once. Nothing moves until you confirm.
+
+- This needs an AI service. Files you didn't mention, or the AI isn't sure about, stay where they are.
+- New drawers go inside the folder you opened.
+- Of the picked files, byte-identical ones are kept once and the rest move to the clean-up folder.
+- Emptied folders are left in place.
 
 ### Look inside before sorting
 
@@ -212,12 +226,13 @@ This is a 0.x version. Here is what has actually been run, and what hasn't.
 | Real OneDrive cloud files, Controlled folder access, the SmartScreen prompt | Not tried yet |
 | Real local model (Ollama 0.40 with Qwen3-VL 2B) | Full flow ran on Linux: reading images and text, suggesting names, sorting. Reading was accurate, sorting was poor |
 | Qwen3-VL 4B (the suggested model) | Only its sorting was tried on Linux, with 10 sample summaries; it has not read any files yet |
+| Gathering across folders: how well a real AI picks | Not tried yet, only a simulated one |
 | Real cloud AI services | Not tried yet, only simulated ones |
 | Looking inside HEIC, scanned PDFs, Pages files, and PDFs made by various apps | Not tried with real files yet |
 
 ## Known Limits
 
-- Up to 3,000 loose files at a time, 300 of them looked inside.
+- Up to 3,000 files at a time, 300 of them looked inside.
 - Suggested names can be wrong. Check dates and people's names taken from images. Encrypted PDFs are not read.
 - The interface is in Traditional Chinese only.
 - The tab's own memory counts towards your browser.

@@ -130,6 +130,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /api/progress", s.progress)
 	mux.HandleFunc("POST /api/scan", s.scan)
 	mux.HandleFunc("GET /api/map", s.viewMap)
+	mux.HandleFunc("POST /api/folders", s.folders)
 	mux.HandleFunc("POST /api/plan", s.makePlan)
 	mux.HandleFunc("POST /api/clean", s.makeClean)
 	mux.HandleFunc("POST /api/apply", s.apply)
@@ -353,7 +354,7 @@ func (s *Server) publicConfig() map[string]any {
 		}
 		profiles[n] = map[string]any{"baseURL": base, "model": model, "hasKey": p.Key != ""}
 	}
-	return map[string]any{"useAI": s.cfg.UseAI, "still": s.cfg.Still, "provider": s.cfg.Provider, "preference": s.cfg.Preference, "profiles": profiles,
+	return map[string]any{"useAI": s.cfg.UseAI, "still": s.cfg.Still, "provider": s.cfg.Provider, "preference": s.cfg.Preference, "want": s.cfg.Want, "profiles": profiles,
 		"peek": s.cfg.Peek, "peekModel": s.cfg.PeekModel, "peekTo": s.cfg.PeekTo}
 }
 
@@ -561,14 +562,57 @@ func (s *Server) keep(p *plan.Plan) {
 	s.mu.Unlock()
 }
 
+// folders 列出可以一起彙整的子資料夾，讓使用者自己勾。
+func (s *Server) folders(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Path string }
+	if !read(w, r, &in) {
+		return
+	}
+	root, ok := s.target(w, in.Path)
+	if !ok {
+		return
+	}
+	pr := &plan.Progress{}
+	if !s.begin(w, r, &progress{phase: "scan", read: func() (int64, int64) { return pr.Files.Load(), pr.Bytes.Load() }}) {
+		return
+	}
+	defer s.end()
+	rows, more, err := plan.Folders(r.Context(), root, s.opt.Home, pr)
+	if err != nil {
+		fail(w, http.StatusBadRequest, explain(err))
+		return
+	}
+	if rows == nil {
+		rows = []plan.Folder{}
+	}
+	s.tidy()
+	reply(w, map[string]any{"path": root, "folders": rows, "more": more, "max": plan.MaxItems})
+}
+
+func clip(s string) string {
+	s = strings.TrimSpace(s)
+	if rs := []rune(s); len(rs) > 1000 {
+		return string(rs[:1000])
+	}
+	return s
+}
+
 func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Path       string
 		UseAI      bool
 		Peek       bool
 		Preference string
+		Want       string      // 跨資料夾彙整時，想把什麼收在一起
+		Picks      []plan.Pick // 有勾資料夾就是跨資料夾彙整
 	}
 	if !read(w, r, &in) {
+		return
+	}
+	in.Preference, in.Want = clip(in.Preference), clip(in.Want)
+	gather := len(in.Picks) > 0
+	if gather && in.Want == "" {
+		fail(w, http.StatusBadRequest, "先寫想把什麼收在一起，AI 才知道要挑哪些檔案。")
 		return
 	}
 	root, ok := s.target(w, in.Path)
@@ -581,7 +625,13 @@ func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.end()
-	p, err := plan.Sort(r.Context(), root)
+	var p *plan.Plan
+	var err error
+	if gather {
+		p, err = plan.Gather(r.Context(), root, s.opt.Home, in.Picks)
+	} else {
+		p, err = plan.Sort(r.Context(), root)
+	}
 	if err != nil {
 		fail(w, http.StatusBadRequest, explain(err))
 		return
@@ -589,13 +639,14 @@ func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"plan": p}
 	pg.flow.pileItems(p.Items)
 	told := 0 // 已經告訴畫面的檔案數
-	if in.UseAI && len(p.Items) > 0 {
-		pref := strings.TrimSpace(in.Preference)
-		if rs := []rune(pref); len(rs) > 1000 {
-			pref = string(rs[:1000])
-		}
+	if (in.UseAI || gather) && len(p.Items) > 0 {
+		pref := in.Preference
 		s.mu.Lock()
-		s.cfg.Preference, s.cfg.Peek = pref, in.Peek
+		if s.cfg.Peek = in.Peek; gather {
+			pref, s.cfg.Want = in.Want, in.Want
+		} else {
+			s.cfg.Preference = in.Preference
+		}
 		_ = saveConfig(filepath.Join(s.opt.DataDir, "config.json"), s.cfg)
 		cfg := s.cfg
 		cfg.Profiles = maps.Clone(cfg.Profiles)
@@ -631,8 +682,10 @@ func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 			more, err = ai.Refine(r.Context(), pr, p, pref, func(a, b int) {
 				pg.done.Store(int64(a))
 				pg.total.Store(int64(b))
-				pg.flow.addItems(p.Items[told:a])
-				told = a
+				if !gather { // 彙整還要挑掉重複的，等收尾完再播
+					pg.flow.addItems(p.Items[told:a])
+					told = a
+				}
 			})
 			u.In += more.In
 			u.Out += more.Out
@@ -644,6 +697,17 @@ func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 		out["usage"] = u
 		if err != nil {
 			out["aiError"] = explain(err)
+		}
+		if gather {
+			// 彙整沒有內建規則可以退：AI 一個都沒挑到就失敗的話，直接說原因
+			if err != nil && !slices.ContainsFunc(p.Items, func(it *plan.Item) bool { return it.Source == "ai" }) {
+				fail(w, http.StatusBadGateway, explain(err))
+				return
+			}
+			if err := p.Settle(r.Context()); err != nil {
+				fail(w, http.StatusBadRequest, explain(err))
+				return
+			}
 		}
 	}
 	pg.flow.addItems(p.Items[told:])
