@@ -2,7 +2,6 @@ name: CI
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -19,11 +18,9 @@ jobs:
       - run: go vet ./... && GOOS=darwin GOARCH=arm64 go vet ./...
       - run: go test -race ./...
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-  # macOS 的執行時間比較貴，只有手動觸發或打版本標籤時才跑
+  # macOS 的執行時間比較貴，只有手動觸發時才跑
   mac:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    permissions:
-      contents: write
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -31,10 +28,7 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: go test ./...
-      - run: VERSION=${GITHUB_REF_NAME#v} build/package.sh
-        if: startsWith(github.ref, 'refs/tags/v')
       - run: build/package.sh
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
       - run: build/smoke.sh
       - name: 用 Finder 的方式打開 App
         run: |
@@ -62,7 +56,3 @@ jobs:
         with:
           name: baizigui-mac
           path: dist/baizigui-mac.zip
-      - name: 發布版本
-        if: startsWith(github.ref, 'refs/tags/v')
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh release create "$GITHUB_REF_NAME" dist/baizigui-mac.zip shots/2map.png shots/8ai.png --title "百子櫃 $GITHUB_REF_NAME" --notes "macOS 13 以上，Apple 晶片與 Intel 通用。安裝方式見 README。"
