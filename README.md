@@ -291,7 +291,7 @@ baizigui/
 
 本專案採用 [MIT](LICENSE) 授權。
 
-用到的 Go 套件各有自己的授權，全文收在 `LICENSES.txt`：Windows 版在壓縮檔裡，Mac 版在 App 的「顯示套件內容」→ `Contents/Resources`。0.4.2 和更早的版本沒有放進下載檔，要從各版的下載頁另外下載。
+用到的 Go 套件各有自己的授權，全文收在 `LICENSES.txt`：Windows 版在壓縮檔裡，Mac 版在 App 的「顯示套件內容」→ `Contents/Resources`。0.4.2 和更早的版本沒有放進下載檔，全文在[這裡](docs/LICENSES-0.3.2-0.4.2.txt)，各版的下載頁也有連結。
 
 ## 作者
 
