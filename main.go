@@ -21,10 +21,11 @@ import (
 	"time"
 
 	"baizigui/internal/fsx"
+	"baizigui/internal/picker"
 	"baizigui/internal/server"
 )
 
-var version = "0.4.2"
+var version = "0.4.3"
 
 type runInfo struct {
 	Port  int    `json:"port"`
@@ -36,10 +37,20 @@ func main() {
 	serve := flag.Bool("serve", false, "只啟動背景服務（App 內部使用）")
 	noOpen := flag.Bool("no-open", false, "不要自動開瀏覽器，只印出網址")
 	idle := flag.Duration("idle", 90*time.Second, "畫面關閉多久後自動結束")
+	pick := flag.String("pick", "", "從這個位置開始選資料夾，印出選到的路徑（App 內部使用）")
 	showVersion := flag.Bool("version", false, "顯示版本")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("百子櫃", version)
+		return
+	}
+	if *pick != "" {
+		p, err := picker.Show(*pick)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(p)
 		return
 	}
 	dir, err := dataDir()

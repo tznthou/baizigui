@@ -1,0 +1,31 @@
+name: pick-probe
+on:
+  push:
+    branches: [claude/project-thread-ktegob]
+permissions: { contents: read }
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: mkdir -p shots && go build -o /tmp/bz . && python3 build/pick-mac.py /tmp/bz shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pick-mac, path: shots }
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env: { PYTHONUTF8: "1" }
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: build/package-windows.sh
+      - run: mkdir -p shots && python build/pick-windows.py "dist/windows/百子櫃.exe" shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pick-windows, path: shots }

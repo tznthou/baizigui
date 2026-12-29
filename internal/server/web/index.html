@@ -13,14 +13,16 @@
   <symbol id="i-clock" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.5M4 4v4.5h4.5M12 8v4.5l3 1.8"/></symbol>
   <symbol id="i-off" viewBox="0 0 24 24"><path d="M12 4v8M7.5 6.8a7 7 0 1 0 9 0"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 18.5v-13h6l2 2.5h9v10.5z"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="1"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
 </svg>
 
 <header class="top">
   <h1>百子櫃</h1>
+  <button id="pick" class="btn pick"><svg aria-hidden="true"><use href="#i-folder"/></svg>選擇資料夾</button>
   <form id="go" class="go" role="search">
     <label for="path" class="sr">資料夾路徑</label>
-    <input id="path" name="path" autocomplete="off" spellcheck="false" placeholder="輸入資料夾路徑，例如 ~/Downloads">
+    <input id="path" name="path" autocomplete="off" spellcheck="false" placeholder="也可以貼上資料夾路徑">
     <button type="submit" class="btn">打開</button>
   </form>
   <nav aria-label="工具">
@@ -38,6 +40,7 @@
     <div class="intro">
       <h2>先挑一個資料夾打開</h2>
       <p>你會看到空間被誰占走，再決定要不要幫散落的檔案分抽屜。搬動前都會先給你看，搬完也能整批復原。這個程式不會刪除任何檔案。</p>
+      <div class="row start"><button id="pick-home" class="btn main"><svg aria-hidden="true"><use href="#i-folder"/></svg>選擇資料夾</button><span>或從左邊挑常用的資料夾</span></div>
     </div>
   </section>
 
