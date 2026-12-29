@@ -98,3 +98,23 @@ func Test記住的結果有上限(t *testing.T) {
 		t.Errorf("份數 %d", len(s.shots))
 	}
 }
+
+// 常切回去的資料夾不能因為掃得早就先被丟掉。
+func Test最近看過的留著(t *testing.T) {
+	s, home := start(t)
+	at := func(i int) string { return filepath.Join(home, fmt.Sprint("r", i)) }
+	first := at(0)
+	s.remember(first, &scan.Dir{})
+	for i := 1; i < 3*shelfCount; i++ {
+		s.remember(at(i), &scan.Dir{})
+		for _, x := range s.shots { // 把時間往前推，不靠時鐘的精細度
+			x.used = x.used.Add(-time.Second)
+		}
+		if d, _, _ := s.recall(first); d == nil {
+			t.Fatalf("看到第 %d 個時，一直在用的那份不見了", i)
+		}
+	}
+	if len(s.shots) != shelfCount {
+		t.Errorf("記住 %d 份", len(s.shots))
+	}
+}

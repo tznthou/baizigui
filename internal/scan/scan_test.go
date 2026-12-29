@@ -209,3 +209,38 @@ func TestRun錯誤(t *testing.T) {
 		t.Error("取消後應該回傳錯誤")
 	}
 }
+
+// 同樣大的照名稱排，沒列出來的也要算進數量，重掃時畫面才不會跳動。
+func Test一樣大的順序固定(t *testing.T) {
+	root := t.TempDir()
+	const n = 60
+	for i := range n {
+		i = i * 37 % n // 不照名稱順序建立
+		p := filepath.Join(root, fmt.Sprintf("d%02d", i))
+		if err := os.Mkdir(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range []string{filepath.Join(p, "x"), filepath.Join(root, fmt.Sprintf("f%02d", i))} {
+			if err := os.WriteFile(f, make([]byte, 5000), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	d, err := Run(context.Background(), root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Dirs) != n || len(d.Top) != topFiles || d.RestN != n-topFiles || d.Rest != (n-topFiles)*d.Top[0].Size || d.Files != 2*n {
+		t.Fatalf("%d 個資料夾、%d 個檔案，沒列出 %d 個共 %d，總共 %d", len(d.Dirs), len(d.Top), d.RestN, d.Rest, d.Files)
+	}
+	for i := range d.Dirs {
+		if want := fmt.Sprintf("d%02d", i); d.Dirs[i].Name != want {
+			t.Fatalf("第 %d 個資料夾是 %s", i, d.Dirs[i].Name)
+		}
+	}
+	for i := range d.Top {
+		if want := fmt.Sprintf("f%02d", i); d.Top[i].Name != want {
+			t.Fatalf("第 %d 個檔案是 %s", i, d.Top[i].Name)
+		}
+	}
+}
