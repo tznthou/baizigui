@@ -305,3 +305,14 @@ func clean(d Dir) Dir {
 	}
 	return d
 }
+
+func Test壓起來的旗標和長度(t *testing.T) {
+	p := (&Dir{Name: "根", Dirs: []*Dir{{Name: "鎖住", Denied: true}, {Name: "套件", Opaque: true}, {Name: "省略", Pruned: true}}}).Pack()
+	d := p.Find("")
+	if len(d.Dirs) != 3 || !d.Dirs[0].Denied || d.Dirs[0].Opaque || !d.Dirs[1].Opaque || !d.Dirs[2].Pruned || d.Dirs[2].Denied {
+		t.Errorf("%+v %+v %+v", d.Dirs[0], d.Dirs[1], d.Dirs[2])
+	}
+	if cap(p.b) != len(p.b) {
+		t.Errorf("多占了 %d", cap(p.b)-len(p.b))
+	}
+}

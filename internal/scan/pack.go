@@ -24,7 +24,9 @@ const (
 // Pack 把整份結果壓起來。
 func (d *Dir) Pack() Pack {
 	b, _ := d.pack(nil, nil)
-	return Pack{append([]byte(nil), b...)} // 只留剛好的長度
+	p := make([]byte, len(b)) // 只留剛好的長度
+	copy(p, b)
+	return Pack{p}
 }
 
 // pack 把 d 接在 b 後面。內容的長度要先寫，所以先把內容放在 tmp 的尾端。
@@ -52,7 +54,7 @@ func (d *Dir) pack(b, tmp []byte) (out, spare []byte) {
 		}
 	}
 	at := len(tmp)
-	if len(d.Top)+len(d.Dirs) > 0 || d.RestN > 0 {
+	if len(d.Top)+len(d.Dirs) > 0 {
 		tmp = binary.AppendUvarint(tmp, uint64(d.RestN))
 		tmp = binary.AppendUvarint(tmp, uint64(d.Rest))
 		tmp = binary.AppendUvarint(tmp, uint64(len(d.Top)))
