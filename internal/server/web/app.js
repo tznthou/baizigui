@@ -66,14 +66,16 @@ async function api(path, body, signal, job = '') {
 function show(v) {
   st.view = v;
   for (const x of VIEWS) $('v-' + x).hidden = x !== v;
-  if (v === 'map') drawTiles();
+  if (v === 'map') { drawTiles(); refresh(); }
 }
 
 /* 長工作：顯示進度、可取消，失敗就回到原本的畫面。
    flow 有值時同時播放檔案流動的動畫，工作做完會等它播完；隨時可以略過。 */
 let jobs = 0;
 function busy(on) { for (const b of [$('open-history'), $('go').querySelector('button'), ...$('places').children]) b.disabled = on; }
-async function work(text, fn, { cancel = true, flow = null } = {}) {
+async function work(text, fn, { cancel = true, flow = null, calm = false } = {}) {
+  if (st.abort) return null;
+  stopRefresh();
   const back = st.view === 'busy' ? 'home' : st.view;
   const job = `${Date.now()}-${++jobs}`;
   $('toast').hidden = true;
@@ -87,8 +89,9 @@ async function work(text, fn, { cancel = true, flow = null } = {}) {
   $('pulls').hidden = !!flow;
   $('flow-now').hidden = !flow;
   st.abort = new AbortController();
-  busy(true);
-  show('busy');
+  // 很快就做完的，不要閃一下等待畫面
+  const cover = () => { busy(true); show('busy'); };
+  const soon = calm ? setTimeout(cover, 150) : cover();
   if (flow) Flow.open({ ...flow, still: st.info.settings.still });
   let seen = 0, asking = null, first = null;
   // 用實際的速度估還要多久；看得太少時不準，先不說
@@ -133,28 +136,57 @@ async function work(text, fn, { cancel = true, flow = null } = {}) {
     }
     return r;
   } catch (e) {
+    clearTimeout(soon);
     show(back);
     if (e.name !== 'AbortError') toast(e.message);
     return null;
   } finally {
+    clearTimeout(soon);
     clearInterval(timer);
     if (flow) Flow.close();
     st.abort = null;
     busy(false);
+    if (st.view === 'map') refresh();
   }
 }
 $('skip').onclick = () => Flow.skip();
 $('cancel').onclick = () => st.abort && st.abort.abort();
 
 /* ---------- 空間圖 ---------- */
+let turn = 0;
 async function openFolder(path) {
-  const m = await work('正在看這個資料夾', (s, job) => api('scan', { path }, s, job));
+  const mine = ++turn;
+  stopRefresh();
+  // 看過的先拿上次的結果來顯示，再到背景更新
+  let m = await api('map?cached=1&path=' + encodeURIComponent(path)).catch(() => null);
+  if (mine !== turn || st.abort) return;
+  if (!m || !m.tiles) m = await work('正在看這個資料夾', (s, job) => api('scan', { path }, s, job), { calm: true });
   if (!m) return;
-  st.root = m.path;
+  st.root = m.path; st.stale = !!m.stale;
   setMap(m);
   show('map');
 }
-let turn = 0;
+let live = null, slow = 0;
+function stopRefresh() { if (live) live.abort(); live = null; clearTimeout(slow); $('fresh').hidden = true; }
+async function refresh() {
+  if (!st.stale || live || st.abort) return;
+  const c = live = new AbortController(), root = st.root;
+  slow = setTimeout(() => { $('fresh').hidden = false; }, 300);
+  try {
+    let m = await api('scan', { path: root }, c.signal);
+    // 等的時候可能已經走進子資料夾，要拿的是現在這一層
+    if (live === c && st.map.path !== root) m = await api('map?path=' + encodeURIComponent(st.map.path), undefined, c.signal);
+    if (live !== c) return;
+    stopRefresh(); st.stale = false;
+    if (m.path !== st.map.path) { st.stale = true; refresh(); return; }
+    const same = (a, b) => ['size', 'files', 'loose', 'guard', 'tiles'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+    if (!same(m, st.map)) whenFree(() => { if (st.view === 'map' && st.map.path === m.path) { setMap(m); drawTiles(); } });
+  } catch (e) {
+    if (live !== c) return;
+    stopRefresh(); st.stale = false;
+    toast(e.message);
+  }
+}
 async function enter(path) {
   const mine = ++turn;
   try {
@@ -172,7 +204,7 @@ function pretty(p) { const h = st.info.home; if (onWin()) return p; return p ===
 
 function setMap(m) {
   st.map = m;
-  $('path').value = pretty(m.path);
+  if (document.activeElement !== $('path') || $('path').dataset.typed === undefined) $('path').value = pretty(m.path);
   for (const b of $('places').children) b.setAttribute('aria-current', String(b.dataset.path === st.root));
   const sep = st.info.sep, base = st.root.endsWith(sep) ? st.root.slice(0, -1) : st.root; // 磁碟最上層（/ 或 C:\）自己就帶分隔字元
   const parts = m.path === st.root ? [] : m.path.slice(base.length + 1).split(sep);
@@ -239,7 +271,7 @@ function drawTiles() {
     return;
   }
   // 視窗大小一變就會重畫，鍵盤停在哪一塊要留著
-  const at = drawn === m ? [...box.children].indexOf(document.activeElement) : -1;
+  const at = drawn && drawn.path === m.path ? document.activeElement.closest('.tile')?.dataset.name : undefined;
   drawn = m;
   const rects = layout(items, box.clientWidth, box.clientHeight);
   box.replaceChildren(...rects.map(([x, y, w, h], i) => {
@@ -247,6 +279,7 @@ function drawTiles() {
     const share = `${label(t)}，${size(t.size)}，占 ${Math.round((t.size / m.size) * 100)}%` + (t.dir ? `，${num(t.files || 0)} 個檔案` : '');
     const b = el('button', { class: `tile k-${t.kind}${open ? ' dir' : ''}${h < 64 || w < 60 ? ' small' : ''}`, 'aria-label': share });
     b.style.cssText = `left:${x + 1}px;top:${y + 1}px;width:${Math.max(0, w - 2)}px;height:${Math.max(0, h - 2)}px`;
+    b.dataset.name = t.name;
     if (w < 24 || h < 24) b.style.padding = '0';
     if (w > 58 && h > 34) b.append(el('b', {}, t.name));
     if (w > 70 && h > 62) b.append(el('span', {}, size(t.size)));
@@ -257,7 +290,7 @@ function drawTiles() {
     if ((onMac() || onWin()) && t.path) b.addEventListener('dblclick', () => open || reveal(t.path));
     return b;
   }));
-  if (at >= 0) box.children[at].focus({ preventScroll: true });
+  if (at !== undefined) [...box.children].find((b) => b.dataset.name === at)?.focus({ preventScroll: true });
 }
 function drawTable() {
   const m = st.map;
@@ -323,11 +356,12 @@ const fold = (s) => s.normalize('NFC').toLowerCase();
 
 // 名稱欄位在滑鼠按下去的瞬間就會收到 change。這時重畫，正要點的按鈕會被換掉，那一下就白點了，
 // 所以等滑鼠放開再畫。
-let held = false, late = false;
+let held = false, late = null;
 addEventListener('pointerdown', () => { held = true; }, true);
 addEventListener('keydown', () => { held = false; }, true);
-for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { held = false; if (late) setTimeout(() => late && drawPlan()); }, true);
-function redraw() { if (held) late = true; else drawPlan(); }
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { held = false; if (late) setTimeout(() => { const f = late; late = null; if (f) f(); }); }, true);
+function whenFree(f) { if (held) late = f; else f(); }
+function redraw() { whenFree(drawPlan); }
 // 重畫會換掉所有按鈕。記住鍵盤停在哪裡，畫完放回去。
 function holdFocus() {
   const a = document.activeElement, id = a.closest('.file')?.querySelector('input[type=checkbox]')?.value;
@@ -339,7 +373,7 @@ function holdFocus() {
 }
 
 function drawPlan() {
-  late = false;
+  late = null;
   const back = holdFocus();
   const gs = groups(), clean = st.plan.kind === 'clean';
   if (!gs.some((g) => g.name === st.open)) st.open = gs[0].name;
@@ -669,7 +703,9 @@ $('set').onsubmit = async (e) => {
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => b.closest('dialog').close();
 
 /* ---------- 開始 ---------- */
-$('go').onsubmit = (e) => { e.preventDefault(); if (!st.abort && $('path').value.trim()) openFolder($('path').value); };
+$('path').addEventListener('input', () => { $('path').dataset.typed = ''; });
+$('path').addEventListener('blur', () => { delete $('path').dataset.typed; });
+$('go').onsubmit = (e) => { e.preventDefault(); if (!st.abort && $('path').value.trim()) { delete $('path').dataset.typed; openFolder($('path').value); } };
 let gone = false;
 $('quit').onclick = async () => {
   try { await api('quit', {}); gone = true; document.body.replaceChildren(el('div', { class: 'done', style: 'flex:1' }, el('div', { class: 'donebox' }, el('h2', {}, '百子櫃已經結束'), el('p', {}, '記憶體已經還給電腦了，這個分頁可以關掉。')))); } catch (e) { toast(e.message); }

@@ -1,0 +1,100 @@
+package server
+
+import (
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"baizigui/internal/scan"
+)
+
+func Test切回看過的資料夾(t *testing.T) {
+	s, home := start(t)
+	put(t, filepath.Join(home, "甲/a.txt"), "1")
+	put(t, filepath.Join(home, "甲/子/b.txt"), "1")
+	put(t, filepath.Join(home, "乙/c.txt"), "1")
+	cached := func(p string) map[string]any {
+		return decode(t, call(s, "GET", "/api/map?cached=1&path="+url.QueryEscape(filepath.Join(home, p)), nil, nil))
+	}
+	scanIt := func(p string) {
+		if w := call(s, "POST", "/api/scan", map[string]string{"path": filepath.Join(home, p)}, nil); w.Code != 200 {
+			t.Fatal(w.Body)
+		}
+	}
+	if m := cached("甲"); m["tiles"] != nil {
+		t.Error("沒看過的不該有結果")
+	}
+	scanIt("甲")
+	scanIt("乙")
+	put(t, filepath.Join(home, "甲/new.txt"), "1")
+	if m := cached("甲"); m["files"] != 2.0 || m["stale"] != false {
+		t.Errorf("剛掃完：%v", m)
+	}
+	for _, x := range s.shots {
+		x.at = x.at.Add(-time.Minute)
+	}
+	if m := cached("甲"); m["files"] != 2.0 || m["stale"] != true {
+		t.Errorf("放久了要說過期：%v", m)
+	}
+	if m := cached("甲/子"); m["files"] != 1.0 {
+		t.Errorf("子資料夾也找得到：%v", m)
+	}
+	scanIt("甲")
+	if m := cached("甲"); m["files"] != 3.0 || len(s.shots) != 2 {
+		t.Errorf("重掃後要換成新的：%v，記住 %d 份", m, len(s.shots))
+	}
+
+	// 上層比較新，就用上層的
+	scanIt("")
+	put(t, filepath.Join(home, "x"), "1")
+	if m := cached("乙"); m["stale"] != false {
+		t.Errorf("應該用剛掃好的上層：%v", m)
+	}
+}
+
+func Test搬過檔案就不用舊結果(t *testing.T) {
+	s, home := start(t)
+	put(t, filepath.Join(home, "D/a.pdf"), "1")
+	d := filepath.Join(home, "D")
+	call(s, "POST", "/api/scan", map[string]string{"path": d}, nil)
+	p := decode(t, call(s, "POST", "/api/plan", map[string]any{"path": d}, nil))["plan"].(map[string]any)
+	id := p["items"].([]any)[0].(map[string]any)["id"]
+	r := decode(t, call(s, "POST", "/api/apply", map[string]any{"plan": p["id"], "moves": []map[string]any{{"id": id, "drawer": "文件"}}}, nil))
+	if len(s.shots) != 0 {
+		t.Error("搬完還留著舊結果")
+	}
+	call(s, "POST", "/api/scan", map[string]string{"path": d}, nil)
+	call(s, "POST", "/api/undo", map[string]any{"batch": r["batch"]}, nil)
+	if len(s.shots) != 0 {
+		t.Error("復原後還留著舊結果")
+	}
+}
+
+func Test記住的結果有上限(t *testing.T) {
+	s, _ := start(t)
+	big := &scan.Dir{Name: strings.Repeat("x", shelfBytes/3)}
+	for i := range 6 {
+		s.remember(fmt.Sprint("/", i), big)
+	}
+	if len(s.shots) != 3 || s.shots[0].root != "/5" {
+		t.Errorf("大的只能留兩份加目前這份：%d", len(s.shots))
+	}
+	huge := &scan.Dir{Name: strings.Repeat("x", shelfBytes*2)}
+	s.remember("/huge", huge)
+	if s.shots[0].root != "/huge" {
+		t.Error("目前這份再大也要留著")
+	}
+	s.remember("/small", &scan.Dir{})
+	if len(s.shots) != 1 {
+		t.Errorf("換到別處後，太大的要放掉：%d", len(s.shots))
+	}
+	for i := range 40 {
+		s.remember(fmt.Sprint("/s", i), &scan.Dir{})
+	}
+	if len(s.shots) != shelfCount {
+		t.Errorf("份數 %d", len(s.shots))
+	}
+}
