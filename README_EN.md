@@ -154,7 +154,7 @@ Measured on GitHub's Mac (5 cores) and Windows (2 cores), alternating between 0.
 - This is the time the program needs, without the browser's drawing. From click to picture, the 100,000-file folder takes about 0.12 to 0.19 s the first time and 0.03 to 0.04 s when going back. Files the system has not read since startup take longer.
 - It reads several folders at once. On both systems it asks for file details in batches.
 - Going back shows the last result right away, then rescans in the background and updates if anything changed.
-- The cost is memory: after viewing five or six large folders, the app itself went from 15 MB to 22 MB on the Mac and from 11 MB to 28 MB on Windows.
+- Remembered results are packed into one small block. After viewing five or six large folders, the app's own memory is about 13 MB on the Mac and 7 MB on Windows, roughly 1 MB more than 0.3.2, which remembered nothing. In 0.4.0 it was 18 MB and 20 MB.
 - To measure it yourself: `python build/bench.py <work folder> old=<binary> new=<binary>`.
 
 ## Architecture
