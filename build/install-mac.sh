@@ -28,8 +28,8 @@ launch() { # 應有的版號
   for _ in $(seq 1 120); do [ -f "$RUN" ] && break; sleep 0.5; done
   [ -f "$RUN" ] || { echo "FAIL 從 Finder 打開後沒有跑起來"; exit 1; }
   local got; got=$(api GET state | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')
-  [ "$got" = "$1" ] || { echo "FAIL 打開的是 $got，應該是 $1"; exit 1; }
-  echo "ok   從 Finder 打開 $got"
+  [ "$got" = "$1" ] || { echo "FAIL 打開的是 ${got}，應該是 $1"; exit 1; }
+  echo "ok   從 Finder 打開 ${got}"
 }
 
 quit

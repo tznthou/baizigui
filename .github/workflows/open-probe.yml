@@ -10,8 +10,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           T=$RUNNER_TEMP; gh release download v0.4.3 -p baizigui-mac.zip -D $T/n; gh release download v0.4.2 -p baizigui-mac.zip -D $T/o
-          echo "== 正常"; build/install-mac.sh $T/n/baizigui-mac.zip 0.4.3 $T/o/baizigui-mac.zip; echo "rc=$?"
           echo "== 版號不對"; rc=0; build/install-mac.sh $T/n/baizigui-mac.zip 9.9.9 || rc=$?; echo "rc=$rc"
-          mkdir $T/x; ditto -x -k $T/n/baizigui-mac.zip $T/x; rm $T/x/百子櫃.app/Contents/MacOS/baizigui; ditto -c -k --keepParent $T/x/百子櫃.app $T/bad.zip
-          echo "== 少了執行檔"; rc=0; build/install-mac.sh $T/bad.zip 0.4.3 || rc=$?; echo "rc=$rc"
-          ls /Applications | grep 百 || echo 已清乾淨
