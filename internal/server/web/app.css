@@ -239,6 +239,7 @@ td button { border: 0; background: none; padding: 0; text-align: left; text-deco
 #toast :focus-visible { outline-color: #fff; }
 
 dialog { border: 0; border-top: 6px solid var(--brass); border-radius: 3px; background: var(--porcelain); color: var(--ink); width: min(540px, 94vw); max-height: 88vh; padding: 20px 24px 24px; }
+#d-settings { scroll-padding-bottom: 120px; }
 dialog::backdrop { background: rgb(8 32 38 / .6); }
 .dhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 #set { display: grid; gap: 7px; }

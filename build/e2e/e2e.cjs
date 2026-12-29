@@ -9,7 +9,13 @@ let shooting=false;const shot=async f=>{shooting=true;await p.screenshot({path:o
 const before=ls();
 await p.goto(process.argv[2]);await p.click('#places button');await p.waitForSelector('.tile');await p.waitForTimeout(300);await shot('/2map.png');
 ok(!(await p.url()).includes('c=')&&(await c.cookies()).length===0,'網址不留入場券');
-await p.click('#open-settings');await p.selectOption('#s-provider','deepseek');ok(await p.inputValue('#s-model')==='deepseek-flash'&&await p.inputValue('#s-base')==='https://api.deepseek.com'&&(await p.textContent('#s-key-hint')).includes('DeepSeek'),'選 DeepSeek 會帶出網址和型號');await shot('/3deepseek.png');await p.selectOption('#s-provider','custom');await p.fill('#s-base','http://127.0.0.1:9911/v1');await p.click('#s-list');await p.waitForFunction(()=>document.querySelectorAll('#s-models option').length===2);
+await p.click('#open-settings');await p.selectOption('#s-provider','deepseek');ok(await p.inputValue('#s-model')==='deepseek-flash'&&await p.inputValue('#s-base')==='https://api.deepseek.com'&&(await p.textContent('#s-key-hint')).includes('DeepSeek'),'選 DeepSeek 會帶出網址和型號');await shot('/3deepseek.png');await p.selectOption('#s-provider','custom');await p.fill('#s-base','http://127.0.0.1:9911/v1');await p.fill('#s-model','fake-1');await p.click('#s-list');await p.waitForSelector('#s-model-pick:not([hidden])');
+// 欄位已經填好型號時，選單還是要列出全部
+const opts=await p.$$eval('#s-model-pick option',o=>o.map(x=>x.textContent));ok(opts.join()==='fake-1,fake-2,自己填…'&&await p.inputValue('#s-model-pick')==='fake-1','填好型號後選單仍列出全部');await shot('/3models.png');
+await p.selectOption('#s-model-pick','fake-2');ok(await p.inputValue('#s-model')==='fake-2','挑了就換成那個型號');await p.selectOption('#s-model-pick',{label:'自己填…'});ok(await p.isVisible('#s-model')&&await p.isHidden('#s-model-pick'),'可以改回自己填');
+// 視窗矮的時候，設定要能捲到底，最下面的選項不能被按鈕列蓋住
+await p.setViewportSize({width:1000,height:480});await p.evaluate(()=>document.querySelector('#d-settings').scrollTop=0);await p.mouse.move(500,200);await p.mouse.wheel(0,3000);await p.waitForTimeout(500);
+ok(await p.evaluate(()=>{const d=document.querySelector('#d-settings'),l=document.querySelector('#s-peek-out-text').getBoundingClientRect(),f=document.querySelector('#set .foot').getBoundingClientRect();return d.scrollTop>0&&Math.abs(d.scrollTop+d.clientHeight-d.scrollHeight)<2&&l.bottom<=f.top}),'設定視窗可以捲到底');await shot('/3short.png');await p.setViewportSize({width:1360,height:820});
 await p.fill('#s-model','fake-1');await p.click('#s-test');await p.waitForFunction(()=>document.querySelector('#s-msg').textContent.includes('成功'));ok(true,'列型號與測試連線');
 await p.check('#s-use');await p.click('#set button[type=submit]');await p.waitForSelector('#ai-more:not([hidden])');
 // 動畫：記下最後看到的數字，跟真的結果比
@@ -47,7 +53,7 @@ const before2=ls();await p.fill('#path','~/Downloads');await p.press('#path','En
 ok((await p.textContent('#peek-who')).includes('不送檔案內容'),'平常不送內容');await p.check('#use-peek');ok(await p.isVisible('#peek-set'),'沒選型號時帶去設定');await p.click('#peek-set');
 ok(await p.isChecked('#s-peek-here'),'預設只給本機看');await p.selectOption('#s-provider','ollama');await p.fill('#s-base','http://127.0.0.1:9911/v1');await p.fill('#s-peek-model','big:cloud');await p.click('#set button[type=submit]');await p.waitForSelector('#d-settings:not([open])',{state:'attached'});
 await p.click('#open-settings');await p.click('#s-peek-test');await p.waitForFunction(()=>document.querySelector('#s-msg').className==='bad');ok((await p.textContent('#s-msg')).includes('雲端型號'),'擋下 Ollama 的雲端型號');
-await p.fill('#s-peek-model','fake-eye');await p.click('#s-peek-test');await p.waitForFunction(()=>document.querySelector('#s-msg').textContent.includes('圖片和文字'));await shot('/12peekset.png');
+ok((await p.textContent('#s-peek-model-pick')).includes('big:cloud（不在清單裡）'),'原本填的型號不在清單也留著');await p.selectOption('#s-peek-model-pick',{label:'自己填…'});await p.fill('#s-peek-model','fake-eye');await p.click('#s-peek-test');await p.waitForFunction(()=>document.querySelector('#s-msg').textContent.includes('圖片和文字'));await shot('/12peekset.png');
 await p.check('#s-peek-out');ok(await p.isHidden('#s-peek-model-row')&&(await p.textContent('#s-peek-out-text')).includes('會傳給它'),'要傳出去得自己選');await p.selectOption('#s-provider','custom');ok(await p.isChecked('#s-peek-here'),'換服務就回到只給本機');
 await p.click('#set button[type=submit]');await p.waitForSelector('#d-settings:not([open])',{state:'attached'});await p.check('#use-peek');ok((await p.textContent('#peek-who')).includes('fake-eye'),'說明內容給誰看');await shot('/13peek.png');
 await p.click('#do-plan');await p.waitForSelector('#enough:not([hidden])');await shot('/14reading.png');ok((await p.textContent('#flow-now')).includes('正在看'),'看得到正在看哪個檔案');

@@ -140,16 +140,14 @@
     <input id="s-key" type="password" autocomplete="off" aria-describedby="s-key-hint">
     <p id="s-key-hint" class="muted"></p>
     <label class="check" id="s-clear-row"><input type="checkbox" id="s-clear"><span>刪除已存的金鑰</span></label>
-    <label for="s-model">型號</label>
-    <div class="row"><input id="s-model" list="s-models" autocomplete="off" spellcheck="false"><button type="button" id="s-list" class="btn">列出型號</button></div>
-    <datalist id="s-models"></datalist>
+    <label for="s-model" id="s-model-label">型號</label>
+    <div class="row"><input id="s-model" autocomplete="off" spellcheck="false"><select id="s-model-pick" hidden></select><button type="button" id="s-list" class="btn">列出型號</button></div>
     <fieldset>
       <legend>看檔案內容時，給誰看</legend>
       <label class="check"><input type="radio" name="s-peek" id="s-peek-here" value="here"><span>只給這台電腦上的 Ollama 看，內容不會傳出去</span></label>
       <div id="s-peek-model-row">
-        <label for="s-peek-model">看內容用的型號</label>
-        <div class="row"><input id="s-peek-model" list="s-peek-models" autocomplete="off" spellcheck="false" placeholder="例如 qwen3-vl:4b"><button type="button" id="s-peek-test" class="btn">檢查型號</button></div>
-        <datalist id="s-peek-models"></datalist>
+        <label for="s-peek-model" id="s-peek-model-label">看內容用的型號</label>
+        <div class="row"><input id="s-peek-model" autocomplete="off" spellcheck="false" placeholder="例如 qwen3-vl:4b"><select id="s-peek-model-pick" hidden></select><button type="button" id="s-peek-test" class="btn">檢查型號</button></div>
         <p class="muted">型號要先在 Ollama 下載好。看得懂圖片的型號才能看照片和掃描檔。</p>
       </div>
       <label class="check"><input type="radio" name="s-peek" id="s-peek-out" value="out"><span id="s-peek-out-text"></span></label>

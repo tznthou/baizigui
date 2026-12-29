@@ -531,7 +531,20 @@ function fillSettings(p) {
   $('s-key').placeholder = f.hasKey ? '已存好，留空就沿用' : '';
   $('s-key-hint').textContent = p === 'anthropic' ? '用 ant auth login 登入過的話可以留空。金鑰只存在這台電腦。' : p === 'ollama' ? '本機模型通常不用填。' : p === 'deepseek' ? '金鑰只存在這台電腦。檔名會送到 DeepSeek，他們的隱私政策說資料存放在中國。' : '金鑰只存在這台電腦。換了服務網址就要重新填。';
   $('s-clear').checked = false; $('s-clear-row').hidden = !f.hasKey;
-  $('s-models').replaceChildren(); fillPeek(p); say('');
+  unpick('s-model'); fillPeek(p); say('');
+}
+// 型號欄位平常可以自己打字，拿到清單後換成選單。
+// 不用 datalist：它會拿欄位裡的字去篩選，已經填好型號時，展開只剩那一個。
+function unpick(id) { $(id + '-pick').hidden = true; $(id).hidden = false; $(id + '-label').htmlFor = id; }
+function pick(id, models) {
+  const box = $(id), sel = $(id + '-pick'), now = box.value.trim();
+  sel.replaceChildren(
+    ...(now ? [] : [el('option', { value: '' }, '請選一個')]),
+    ...(now && !models.includes(now) ? [el('option', { value: now }, `${now}（不在清單裡）`)] : []),
+    ...models.map((m) => el('option', { value: m }, m)),
+    el('option', { value: '\n' }, '自己填…'));
+  sel.value = now; box.hidden = true; sel.hidden = false; $(id + '-label').htmlFor = sel.id;
+  sel.onchange = () => { if (sel.value === '\n') { unpick(id); box.focus(); box.select(); } else box.value = sel.value; };
 }
 function say(t, bad) { $('s-msg').textContent = t; $('s-msg').className = bad ? 'bad' : 'muted'; }
 const form = () => ({ useAI: $('s-use').checked, still: !$('s-motion').checked, provider: $('s-provider').value, baseURL: $('s-base').value, model: $('s-model').value, key: $('s-key').value, clearKey: $('s-clear').checked, peekOut: $('s-peek-out').checked, peekModel: $('s-peek-model').value });
@@ -559,7 +572,7 @@ function syncAI() {
   $('use-peek').checked = s.peek; syncPeek();
   $('ai-name').textContent = s.profiles[s.provider].model || PROVIDER[s.provider];
 }
-$('open-settings').onclick = () => { $('s-use').checked = st.info.settings.useAI; $('s-motion').checked = !st.info.settings.still; $('s-peek-model').value = st.info.settings.peekModel; $('s-peek-models').replaceChildren(); fillSettings(st.info.settings.provider); $('d-settings').showModal(); };
+$('open-settings').onclick = () => { $('s-use').checked = st.info.settings.useAI; $('s-motion').checked = !st.info.settings.still; $('s-peek-model').value = st.info.settings.peekModel; unpick('s-peek-model'); fillSettings(st.info.settings.provider); $('d-settings').showModal(); };
 $('peek-set').onclick = () => { $('open-settings').click(); $('s-peek-model').focus(); };
 $('s-provider').onchange = (e) => fillSettings(e.target.value);
 $('use-ai').onchange = (e) => { $('ai-more').hidden = !e.target.checked; };
@@ -569,16 +582,16 @@ async function tryAI(btn, fn) {
 }
 $('s-list').onclick = (e) => tryAI(e.currentTarget, async () => {
   const m = await api('models', form()) || [];
-  $('s-models').replaceChildren(...m.map((x) => el('option', { value: x })));
-  say(m.length ? `有 ${num(m.length)} 個型號，點型號欄位挑一個。` : '這個服務沒有列出型號，請自己填。');
+  if (m.length) pick('s-model', m); else unpick('s-model');
+  say(m.length ? `有 ${num(m.length)} 個型號，在「型號」的選單裡挑。` : '這個服務沒有列出型號，請自己填。');
 });
 $('s-test').onclick = (e) => tryAI(e.currentTarget, async () => { await api('test', form()); say('連線成功，可以用。'); });
 $('s-peek-test').onclick = (e) => tryAI(e.currentTarget, async () => {
   const model = $('s-peek-model').value.trim(), base = st.info.settings.profiles.ollama.baseURL;
-  if (!$('s-peek-models').children.length) {
+  if ($('s-peek-model-pick').hidden || !model) {
     const m = await api('models', { provider: 'ollama', baseURL: base }).catch(() => []) || [];
-    $('s-peek-models').replaceChildren(...m.map((x) => el('option', { value: x })));
-    if (!model) { say(m.length ? `Ollama 裡有 ${num(m.length)} 個型號，點型號欄位挑一個。` : '連不上這台電腦的 Ollama，或裡面還沒有型號。', !m.length); return; }
+    if (m.length) pick('s-peek-model', m);
+    if (!model) { say(m.length ? `Ollama 裡有 ${num(m.length)} 個型號，在選單裡挑。` : '連不上這台電腦的 Ollama，或裡面還沒有型號。', !m.length); return; }
   }
   const r = await api('eyes', { model });
   say(r.vision ? '可以用，圖片和文字都看得懂，內容不會離開這台電腦。' : '可以用，但只看得懂文字，圖片會照檔名分。');
