@@ -9,7 +9,7 @@ let shooting=false;const shot=async f=>{shooting=true;await p.screenshot({path:o
 const before=ls();
 await p.goto(process.argv[2]);await p.click('#places button');await p.waitForSelector('.tile');await p.waitForTimeout(300);await shot('/2map.png');
 ok(!(await p.url()).includes('c=')&&(await c.cookies()).length===0,'網址不留入場券');
-await p.click('#open-settings');await p.selectOption('#s-provider','custom');await p.fill('#s-base','http://127.0.0.1:9911/v1');await p.click('#s-list');await p.waitForFunction(()=>document.querySelectorAll('#s-models option').length===2);
+await p.click('#open-settings');await p.selectOption('#s-provider','deepseek');ok(await p.inputValue('#s-model')==='deepseek-flash'&&await p.inputValue('#s-base')==='https://api.deepseek.com'&&(await p.textContent('#s-key-hint')).includes('DeepSeek'),'選 DeepSeek 會帶出網址和型號');await shot('/3deepseek.png');await p.selectOption('#s-provider','custom');await p.fill('#s-base','http://127.0.0.1:9911/v1');await p.click('#s-list');await p.waitForFunction(()=>document.querySelectorAll('#s-models option').length===2);
 await p.fill('#s-model','fake-1');await p.click('#s-test');await p.waitForFunction(()=>document.querySelector('#s-msg').textContent.includes('成功'));ok(true,'列型號與測試連線');
 await p.check('#s-use');await p.click('#set button[type=submit]');await p.waitForSelector('#ai-more:not([hidden])');
 await p.fill('#pref','課程放一起');await p.click('#do-plan');await p.waitForSelector('.drawer[data-drawer="設計課"]');await p.waitForSelector('.pic img');await p.waitForTimeout(600);await shot('/8ai.png');

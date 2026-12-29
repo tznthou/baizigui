@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -329,7 +330,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) publicConfig() map[string]any {
 	profiles := map[string]any{}
-	for _, n := range []string{ai.Anthropic, ai.OpenAI, ai.Gemini, ai.Ollama, ai.Custom} {
+	for _, n := range ai.Names {
 		p := s.cfg.Profiles[n]
 		base, model := p.BaseURL, p.Model
 		if base == "" {
@@ -747,9 +748,7 @@ type settingsIn struct {
 
 // merged 套用輸入值。換了服務網址卻沒給新金鑰時，舊金鑰會作廢，不會被送到新的網址。
 func (s *Server) merged(in settingsIn) (ai.Profile, error) {
-	switch in.Provider {
-	case ai.Anthropic, ai.OpenAI, ai.Gemini, ai.Ollama, ai.Custom:
-	default:
+	if !slices.Contains(ai.Names, in.Provider) {
 		return ai.Profile{}, errors.New("不支援這個 AI 服務")
 	}
 	old := s.cfg.Profiles[in.Provider]

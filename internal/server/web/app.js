@@ -1,7 +1,7 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
 const KINDS = { image: '圖片與設計', media: '影片與音訊', document: '文件', archive: '壓縮與安裝', code: '程式與設定', other: '其他' };
-const PROVIDER = { anthropic: 'Claude', openai: 'OpenAI', gemini: 'Gemini', ollama: 'Ollama', custom: '自訂服務' };
+const PROVIDER = { anthropic: 'Claude', openai: 'OpenAI', gemini: 'Gemini', deepseek: 'DeepSeek', ollama: 'Ollama', custom: '自訂服務' };
 const VIEWS = ['home', 'busy', 'map', 'plan', 'done'];
 
 const st = { info: null, root: '', map: null, plan: null, open: null, picked: new Set(), extra: [], batch: null, abort: null, view: 'home' };
@@ -433,7 +433,7 @@ function fillSettings(p) {
   $('s-base-row').hidden = p === 'anthropic';
   $('s-base').value = f.baseURL; $('s-model').value = f.model; $('s-key').value = '';
   $('s-key').placeholder = f.hasKey ? '已存好，留空就沿用' : '';
-  $('s-key-hint').textContent = p === 'anthropic' ? '用 ant auth login 登入過的話可以留空。金鑰只存在這台 Mac。' : p === 'ollama' ? '本機模型通常不用填。' : '金鑰只存在這台 Mac。換了服務網址就要重新填。';
+  $('s-key-hint').textContent = p === 'anthropic' ? '用 ant auth login 登入過的話可以留空。金鑰只存在這台 Mac。' : p === 'ollama' ? '本機模型通常不用填。' : p === 'deepseek' ? '金鑰只存在這台 Mac。檔名會送到 DeepSeek，他們的隱私政策說資料存放在中國。' : '金鑰只存在這台 Mac。換了服務網址就要重新填。';
   $('s-clear').checked = false; $('s-clear-row').hidden = !f.hasKey;
   $('s-models').replaceChildren(); say('');
 }

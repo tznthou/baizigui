@@ -19,9 +19,13 @@ const (
 	Anthropic = "anthropic"
 	OpenAI    = "openai"
 	Gemini    = "gemini"
+	DeepSeek  = "deepseek"
 	Ollama    = "ollama"
 	Custom    = "custom"
 )
+
+// Names 是所有支援的 provider，依畫面上的順序。
+var Names = []string{Anthropic, OpenAI, Gemini, DeepSeek, Ollama, Custom}
 
 // Profile 是一個 provider 的設定。
 type Profile struct {
@@ -32,13 +36,14 @@ type Profile struct {
 
 // DefaultBase 是各 provider 的預設網址。
 var DefaultBase = map[string]string{
-	OpenAI: "https://api.openai.com/v1",
-	Gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
-	Ollama: "http://localhost:11434/v1",
+	OpenAI:   "https://api.openai.com/v1",
+	Gemini:   "https://generativelanguage.googleapis.com/v1beta/openai",
+	DeepSeek: "https://api.deepseek.com",
+	Ollama:   "http://localhost:11434/v1",
 }
 
-// DefaultModel 只有 Anthropic 有預設值；其他家的型號變動快，由使用者從清單挑。
-var DefaultModel = map[string]string{Anthropic: "claude-opus-5-6"}
+// DefaultModel 只收名稱固定的型號；其他家的型號變動快，由使用者從清單挑。
+var DefaultModel = map[string]string{Anthropic: "claude-opus-5-6", DeepSeek: "deepseek-flash"}
 
 // Usage 是用量。
 type Usage struct {
@@ -60,17 +65,17 @@ func New(name string, p Profile) (Provider, error) {
 	switch name {
 	case Anthropic:
 		return newAnthropic(p), nil
-	case OpenAI, Gemini, Ollama, Custom:
+	case OpenAI, Gemini, DeepSeek, Ollama, Custom:
 		if p.BaseURL == "" {
 			p.BaseURL = DefaultBase[name]
 		}
 		if err := CheckBase(p.BaseURL); err != nil {
 			return nil, err
 		}
-		if p.Key == "" && (name == OpenAI || name == Gemini) {
+		if p.Key == "" && (name == OpenAI || name == Gemini || name == DeepSeek) {
 			return nil, errors.New("還沒有填 API 金鑰")
 		}
-		return newCompat(p, name == Ollama || name == Custom), nil
+		return newCompat(p, name), nil
 	}
 	return nil, errors.New("還沒有選擇 AI 服務")
 }
