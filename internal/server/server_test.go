@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -50,7 +52,7 @@ func call(s *Server, method, path string, body any, edit func(*http.Request)) *h
 	}
 	r := httptest.NewRequest(method, "http://"+host+path, &b)
 	r.Header.Set("Content-Type", "application/json")
-	r.AddCookie(&http.Cookie{Name: "baizi_4321", Value: "tok"})
+	r.Header.Set("X-Baizi-Token", "tok")
 	if edit != nil {
 		edit(r)
 	}
@@ -89,8 +91,12 @@ func Test擋掉外來的要求(t *testing.T) {
 		"localhost": {func(r *http.Request) { r.Host = "localhost:4321" }, 403},
 		"別的來源":      {func(r *http.Request) { r.Header.Set("Origin", "https://evil.com") }, 403},
 		"null 來源":   {func(r *http.Request) { r.Header.Set("Origin", "null") }, 403},
-		"沒有通行碼":     {func(r *http.Request) { r.Header.Del("Cookie") }, 401},
-		"錯的通行碼":     {func(r *http.Request) { r.Header.Set("Cookie", "baizi_4321=no") }, 401},
+		"沒有通行碼":     {func(r *http.Request) { r.Header.Del("X-Baizi-Token") }, 401},
+		"錯的通行碼":     {func(r *http.Request) { r.Header.Set("X-Baizi-Token", "no") }, 401},
+		"通行碼放在 cookie": {func(r *http.Request) {
+			r.Header.Del("X-Baizi-Token")
+			r.AddCookie(&http.Cookie{Name: "baizi_4321", Value: "tok"})
+		}, 401},
 	} {
 		if w := call(s, "GET", "/api/state", nil, c.edit); w.Code != c.code {
 			t.Errorf("%s：%d，應該是 %d", name, w.Code, c.code)
@@ -104,20 +110,84 @@ func Test擋掉外來的要求(t *testing.T) {
 
 func Test入場券只能用一次(t *testing.T) {
 	s, _ := start(t)
-	noCookie := func(r *http.Request) { r.Header.Del("Cookie") }
-	path := strings.TrimPrefix(s.EntryURL(), "http://"+host)
-	w := call(s, "GET", path, nil, noCookie)
-	if w.Code != 200 || !strings.Contains(w.Header().Get("Set-Cookie"), "HttpOnly; SameSite=Strict") {
-		t.Fatalf("%d %v", w.Code, w.Header())
+	enter := func(code string) *httptest.ResponseRecorder {
+		return call(s, "POST", "/api/enter", map[string]string{"code": code}, func(r *http.Request) { r.Header.Del("X-Baizi-Token") })
 	}
-	if w := call(s, "GET", path, nil, noCookie); w.Code != 401 {
-		t.Errorf("第二次：%d", w.Code)
+	code, ok := strings.CutPrefix(s.EntryURL(), "http://"+host+"/#c=")
+	if !ok {
+		t.Fatal("入場券要放在 # 後面")
+	}
+	// 同時搶同一張，只能有一個成功。
+	var won atomic.Int32
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			if w := enter(code); w.Code == 200 {
+				won.Add(1)
+				if decode(t, w)["token"] != "tok" || w.Header().Get("Set-Cookie") != "" {
+					t.Errorf("%s %v", w.Body, w.Header())
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if won.Load() != 1 {
+		t.Errorf("成功 %d 次", won.Load())
 	}
 	s.EntryURL()
 	for k := range s.codes {
 		s.codes[k] = time.Now().Add(-time.Second)
-		if w := call(s, "GET", "/?c="+k, nil, noCookie); w.Code != 401 {
+		if w := enter(k); w.Code != 401 {
 			t.Errorf("過期的：%d", w.Code)
+		}
+	}
+	if w := enter(""); w.Code != 401 {
+		t.Errorf("空的：%d", w.Code)
+	}
+}
+
+func Test只有畫面檔案不用通行碼(t *testing.T) {
+	s, _ := start(t)
+	no := func(r *http.Request) { r.Header.Del("X-Baizi-Token") }
+	for _, p := range []string{"/", "/app.js", "/app.css"} {
+		w := call(s, "GET", p, nil, no)
+		if w.Code != 200 || strings.Contains(w.Body.String(), "tok\"") || strings.Contains(w.Body.String(), s.opt.Home) {
+			t.Errorf("%s：%d", p, w.Code)
+		}
+	}
+	for _, p := range []string{"/api/ping", "/api/history", "/api/alive", "//api/state", "/x/../api/state", "/api%2Fstate", "/%61pi/state", "/api/enter/../state"} {
+		if w := call(s, "GET", p, nil, no); w.Code == 200 {
+			t.Errorf("%s 沒有通行碼卻通過了", p)
+		}
+	}
+}
+
+func Test長連線有上限(t *testing.T) {
+	s, _ := start(t)
+	s.viewers.Store(maxAlive)
+	if w := call(s, "GET", "/api/alive", nil, nil); w.Code != 204 || s.viewers.Load() != maxAlive {
+		t.Errorf("%d，計數 %d", w.Code, s.viewers.Load())
+	}
+}
+
+func Test太大的圖不解碼(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "a.png")
+	for _, c := range []struct {
+		img  image.Image
+		want bool
+	}{
+		{image.NewGray(image.Rect(0, 0, 5000, 5000)), true},
+		{image.NewNRGBA(image.Rect(0, 0, 5000, 5000)), false},
+		{image.NewNRGBA64(image.Rect(0, 0, 2000, 2000)), true},
+		{image.NewNRGBA64(image.Rect(0, 0, 3000, 3000)), false},
+	} {
+		var b bytes.Buffer
+		if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&b, c.img); err != nil {
+			t.Fatal(err)
+		}
+		put(t, p, b.String())
+		if _, err := decodeThumb(p); (err == nil) != c.want {
+			t.Errorf("%T %v：%v", c.img, c.img.Bounds(), err)
 		}
 	}
 }
@@ -283,6 +353,15 @@ func Test一次只做一件重工作(t *testing.T) {
 	}
 	if w := call(s, "POST", "/api/quit", map[string]string{}, nil); w.Code != 409 {
 		t.Errorf("工作中不該結束：%d", w.Code)
+	}
+}
+
+func Test取消後馬上開始不會被拒絕(t *testing.T) {
+	s, home := start(t)
+	s.heavy.Lock()
+	time.AfterFunc(100*time.Millisecond, s.heavy.Unlock)
+	if w := call(s, "POST", "/api/scan", map[string]string{"path": home}, nil); w.Code != 200 {
+		t.Errorf("%d %s", w.Code, w.Body)
 	}
 }
 

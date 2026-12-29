@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"baizigui/internal/fsx"
 	"baizigui/internal/guard"
@@ -139,7 +140,7 @@ func walkFiles(ctx context.Context, root, home string, fn func(rel string, fi os
 				return nil
 			}
 			name := d.Name()
-			if hidden(name) || kind.IsPackage(name) || name == "node_modules" ||
+			if hidden(name) || !utf8.ValidString(name) || kind.IsPackage(name) || name == "node_modules" ||
 				(name == Hold && filepath.Dir(path) == root) {
 				return fs.SkipDir
 			}
@@ -154,7 +155,8 @@ func walkFiles(ctx context.Context, root, home string, fn func(rel string, fi os
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() || hidden(d.Name()) || kind.Partial(d.Name()) {
+		// 名稱不是 UTF-8 的檔案寫不進復原紀錄，搬了就回不來，所以不列入。
+		if !d.Type().IsRegular() || !utf8.ValidString(d.Name()) || hidden(d.Name()) || kind.Partial(d.Name()) {
 			return nil
 		}
 		fi, err := d.Info()

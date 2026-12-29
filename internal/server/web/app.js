@@ -6,7 +6,20 @@ const VIEWS = ['home', 'busy', 'map', 'plan', 'done'];
 
 const st = { info: null, root: '', map: null, plan: null, open: null, picked: new Set(), extra: [], batch: null, abort: null, view: 'home' };
 
+/* ---------- 通行碼 ---------- */
+// 放在這個分頁自己的 sessionStorage，不用 cookie：cookie 會一起送給 127.0.0.1 上其他連接埠的網站。
+let token = sessionStorage.getItem('token') || '';
+async function redeem() {
+  const code = new URLSearchParams(location.hash.slice(1)).get('c');
+  if (!code) return;
+  history.replaceState(null, '', '/');
+  const r = await fetch('/api/enter', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+  if (r.ok) { token = (await r.json()).token; sessionStorage.setItem('token', token); }
+}
+
 /* ---------- 小工具 ---------- */
+// 檔名裡的方向控制字元會讓 gpj.exe 看起來像 exe.jpg，換行也會把版面弄亂；顯示時換成看得見的記號。
+const vis = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '\u2327');
 function el(tag, props, ...kids) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
@@ -14,9 +27,9 @@ function el(tag, props, ...kids) {
     else if (k === 'style') n.style.cssText = v; // CSP 擋 style 屬性，走 CSSOM
     else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
     else if (k in n && typeof v !== 'string') n[k] = v;
-    else n.setAttribute(k, v);
+    else n.setAttribute(k, k === 'title' || k === 'aria-label' ? vis(v) : v);
   }
-  n.append(...kids.filter((x) => x !== null && x !== undefined));
+  n.append(...kids.filter((x) => x !== null && x !== undefined).map((x) => (typeof x === 'string' ? vis(x) : x)));
   return n;
 }
 function size(b) {
@@ -27,14 +40,14 @@ function size(b) {
   return (b < 10 ? b.toFixed(1) : Math.round(b)) + ' ' + u[i];
 }
 const num = (n) => n.toLocaleString('zh-TW');
-function toast(msg) { $('toast-text').textContent = msg; $('toast').hidden = false; }
+function toast(msg) { $('toast-text').textContent = vis(msg); $('toast').hidden = false; }
 $('toast-x').onclick = () => { $('toast').hidden = true; };
 
 async function api(path, body, signal) {
   let r;
   try {
-    r = await fetch('/api/' + path, body === undefined ? { signal } : {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
+    r = await fetch('/api/' + path, body === undefined ? { signal, headers: { 'X-Baizi-Token': token } } : {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Baizi-Token': token }, body: JSON.stringify(body), signal,
     });
   } catch (e) {
     if (e.name === 'AbortError') throw e;
@@ -42,7 +55,7 @@ async function api(path, body, signal) {
   }
   if (r.status === 401) throw new Error('連線已經失效，請重新打開 App。');
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || '出了點問題，請再試一次');
+  if (!r.ok) throw Object.assign(new Error(data.error || '出了點問題，請再試一次'), { status: r.status });
   return data;
 }
 
@@ -90,8 +103,18 @@ async function openFolder(path) {
   setMap(m);
   show('map');
 }
+let turn = 0;
 async function enter(path) {
-  try { setMap(await api('map?path=' + encodeURIComponent(path))); drawTiles(); } catch (e) { toast(e.message); }
+  const mine = ++turn;
+  try {
+    const m = await api('map?path=' + encodeURIComponent(path));
+    if (mine !== turn || st.view !== 'map') return; // 等的時候已經點了別的
+    setMap(m); drawTiles();
+  } catch (e) {
+    if (mine !== turn || st.view !== 'map') return;
+    // 另一個分頁掃了別的資料夾，這裡的掃描結果就沒了，重掃一次。
+    if (e.status === 400 || e.status === 409) openFolder(path); else toast(e.message);
+  }
 }
 function pretty(p) { const h = st.info.home; return p === h ? '~' : p.startsWith(h + '/') ? '~' + p.slice(h.length) : p; }
 
@@ -169,7 +192,7 @@ function drawTiles() {
     if (w < 24 || h < 24) b.style.padding = '0';
     if (w > 58 && h > 34) b.append(el('b', {}, t.name));
     if (w > 70 && h > 62) b.append(el('span', {}, size(t.size)));
-    const tell = () => { $('readout').textContent = share; };
+    const tell = () => { $('readout').textContent = vis(share); };
     b.addEventListener('mouseenter', tell);
     b.addEventListener('focus', tell);
     b.addEventListener('click', () => (open ? enter(t.path) : tell()));
@@ -209,7 +232,7 @@ async function makePlan(kind) {
   else if (r.usage && r.usage.in) notes.push(`AI 用量：讀 ${num(r.usage.in)}、寫 ${num(r.usage.out)} 個 token。`);
   if (r.plan.truncated) notes.push(`一次最多處理 3,000 個檔案，還有 ${num(r.plan.truncated)} 個這次沒列出。`);
   if (r.plan.skipped) notes.push(`略過 ${num(r.plan.skipped)} 個還在下載、是捷徑或讀不到的項目。`);
-  $('plan-note').textContent = notes.join(' ');
+  $('plan-note').textContent = vis(notes.join(' '));
   $('plan-note').hidden = !notes.length;
   if (!r.plan.items.length) {
     show('map');
@@ -270,7 +293,8 @@ function moveTo(ids, drawer) {
 function checkName(raw, self) {
   const n = raw.trim().normalize('NFC');
   if (!n) return [null, '抽屜要有名稱'];
-  if (n.startsWith('.') || /[/\\:]/.test(n)) return [null, '抽屜名稱不能用句點開頭，也不能有 / \\ 或 :'];
+  if (n.startsWith('.') || /[/\\:]/.test(n)) return [null, '抽屜名稱不能用句點開頭，也不能有斜線、反斜線或冒號'];
+  if (n.startsWith('~')) return [null, '抽屜名稱不能用 ~ 開頭'];
   if (n === title(STAY)) return [null, '「留在原地」是保留名稱，換一個吧'];
   const known = [...st.plan.folders, ...groups().map((g) => g.name)].filter((x) => x && x !== self);
   return [known.find((x) => fold(x) === fold(n)) || n, null];
@@ -307,10 +331,15 @@ const thumbs = {
       const img = new Image();
       img.alt = ''; img.draggable = false;
       const end = () => { thumbs.busy--; thumbs.next(); };
-      img.onload = () => { pic.replaceChildren(img); end(); };
-      img.onerror = end;
+      const url = { v: '' };
+      const free = () => { if (url.v) URL.revokeObjectURL(url.v); end(); };
+      img.onload = () => { pic.replaceChildren(img); free(); };
+      img.onerror = free;
       thumbs.busy++;
-      img.src = pic.dataset.src;
+      fetch(pic.dataset.src, { headers: { 'X-Baizi-Token': token } })
+        .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('沒有預覽'))))
+        .then((b) => { img.src = url.v = URL.createObjectURL(b); })
+        .catch(end);
     }
   },
   reset() { thumbs.see.disconnect(); thumbs.queue = []; },
@@ -442,12 +471,28 @@ $('quit').onclick = async () => {
 };
 (async () => {
   $('v-home').querySelector('.deco').append(...['相片', '發票', '講義', '截圖', '合約', '影片', '安裝檔', '設計稿', '其他'].map((t) => el('div', { class: 'drawer' }, el('span', { class: 'tag' }, t))));
-  try { st.info = await api('state'); } catch (e) { toast(e.message); return; }
+  try { await redeem(); st.info = await api('state'); } catch (e) { toast(e.message); return; }
   $('pref').value = st.info.settings.preference || '';
   $('places').replaceChildren(...st.info.places.map((p) => { const b = el('button', { onclick: () => st.abort || openFolder(p.path) }, p.name); b.dataset.path = p.path; return b; }));
   syncAI();
-  const es = new EventSource('/api/alive');
-  let down = 0;
-  es.onopen = () => { down = 0; };
-  es.onerror = () => { if (!gone && ++down === 3) { es.close(); toast('百子櫃已經結束了，請重新打開 App。'); } };
+  watch();
 })();
+// 讓服務知道畫面還開著。分頁開很多個時，服務只留兩條長連線，其他分頁改成每 30 秒報到一次。
+async function watch() {
+  const wait = (s) => new Promise((f) => setTimeout(f, s * 1000));
+  for (let down = 0; !gone;) {
+    try {
+      const r = await fetch('/api/alive', { headers: { 'X-Baizi-Token': token } });
+      if (r.status === 401) down = 3;
+      else {
+        down = 0;
+        if (r.status === 204) { await wait(30); continue; }
+        const rd = r.body.getReader();
+        while (!(await rd.read()).done);
+      }
+    } catch { down++; }
+    if (gone) return;
+    if (down >= 3) { toast('百子櫃已經結束了，請重新打開 App。'); return; }
+    await wait(2);
+  }
+}

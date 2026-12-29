@@ -8,7 +8,7 @@ let dialogs=0;p.on('dialog',d=>{dialogs++;d.dismiss()});const errs=[];p.on('page
 let shooting=false;const shot=async f=>{shooting=true;await p.screenshot({path:out+f});await p.waitForTimeout(100);shooting=false};
 const before=ls();
 await p.goto(process.argv[2]);await p.click('#places button');await p.waitForSelector('.tile');await p.waitForTimeout(300);await shot('/2map.png');
-ok(!(await p.url()).includes('c='),'網址不留入場券');
+ok(!(await p.url()).includes('c=')&&(await c.cookies()).length===0,'網址不留入場券');
 await p.click('#open-settings');await p.selectOption('#s-provider','custom');await p.fill('#s-base','http://127.0.0.1:9911/v1');await p.click('#s-list');await p.waitForFunction(()=>document.querySelectorAll('#s-models option').length===2);
 await p.fill('#s-model','fake-1');await p.click('#s-test');await p.waitForFunction(()=>document.querySelector('#s-msg').textContent.includes('成功'));ok(true,'列型號與測試連線');
 await p.check('#s-use');await p.click('#set button[type=submit]');await p.waitForSelector('#ai-more:not([hidden])');

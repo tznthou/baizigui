@@ -2,12 +2,14 @@ package mover
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"baizigui/internal/fsx"
 	"baizigui/internal/plan"
 )
 
@@ -303,4 +305,160 @@ func Test紀錄寫不進去就不搬(t *testing.T) {
 	}
 	body(t, filepath.Join(d, "a.txt"))
 	gone(t, filepath.Join(d, "文件"))
+}
+
+// 斷電留下半行時，之後寫的紀錄不能跟它黏在一起。
+func Test半行紀錄不影響復原(t *testing.T) {
+	_, m, p := setup(t, map[string]string{"a.txt": "A", "b.txt": "B"})
+	r, _ := m.Apply(p, to(p, "文件"))
+	f, err := os.OpenFile(filepath.Join(m.dir, r.Batch+".jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"op":"try","fr`)
+	f.Close()
+	if _, err := m.Undo(r.Batch); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := m.History(1)
+	if len(h) != 1 || !h[0].Undone || h[0].Pending != 0 {
+		t.Errorf("%+v", h)
+	}
+}
+
+func Test斷電那批看得到也能復原(t *testing.T) {
+	d, m, p := setup(t, map[string]string{"a.txt": "A"})
+	r, _ := m.Apply(p, to(p, "文件"))
+	jf := filepath.Join(m.dir, r.Batch+".jsonl")
+	keep := ""
+	for _, l := range strings.SplitAfter(body(t, jf), "\n") {
+		if !strings.Contains(l, `"done"`) {
+			keep += l
+		}
+	}
+	put(t, jf, keep)
+	if h, _ := m.History(1); len(h) != 1 || h[0].Moved != 1 || h[0].Pending != 1 || h[0].Bytes == 0 {
+		t.Errorf("%+v", h)
+	}
+	if u, err := m.Undo(r.Batch); err != nil || u.Moved != 1 {
+		t.Errorf("%+v %v", u, err)
+	}
+	body(t, filepath.Join(d, "a.txt"))
+}
+
+// 復原到一半斷電：檔案已經回家、只是沒記到，再按一次復原不該報錯。
+func Test復原到一半斷電(t *testing.T) {
+	d, m, p := setup(t, map[string]string{"a.txt": "A", "b.txt": "B"})
+	r, _ := m.Apply(p, to(p, "文件"))
+	if err := os.Rename(filepath.Join(d, "文件/b.txt"), filepath.Join(d, "b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	u, err := m.Undo(r.Batch)
+	if err != nil || u.Moved != 1 || len(u.Failed) != 0 {
+		t.Fatalf("%+v %v", u, err)
+	}
+	if h, _ := m.History(1); !h[0].Undone || h[0].Pending != 0 {
+		t.Errorf("%+v", h)
+	}
+}
+
+func Test復原不跟著捷徑走(t *testing.T) {
+	d, m, p := setup(t, map[string]string{"a.txt": "A"})
+	r, _ := m.Apply(p, to(p, "文件"))
+	other := t.TempDir()
+	put(t, filepath.Join(other, "a.txt"), "別人的")
+	put(t, filepath.Join(other, ".DS_Store"), "x")
+	if err := os.Rename(filepath.Join(d, "文件"), filepath.Join(d, "舊文件")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, filepath.Join(d, "文件")); err != nil {
+		t.Fatal(err)
+	}
+	u, err := m.Undo(r.Batch)
+	if err != nil || u.Moved != 0 || len(u.Failed) != 1 {
+		t.Fatalf("%+v %v", u, err)
+	}
+	gone(t, filepath.Join(d, "a.txt"))
+	if body(t, filepath.Join(other, "a.txt")) != "別人的" {
+		t.Error("動到捷徑另一頭")
+	}
+	// 捷徑另一頭只剩 .DS_Store 時，也不能被當成空抽屜收掉
+	if err := os.Remove(filepath.Join(other, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = m.Undo(r.Batch)
+	body(t, filepath.Join(other, ".DS_Store"))
+}
+
+// 紀錄檔被改過也不能把檔案搬到整理範圍外。
+func Test復原不離開整理的資料夾(t *testing.T) {
+	d, m, p := setup(t, map[string]string{"a.txt": "A"})
+	r, _ := m.Apply(p, to(p, "文件"))
+	out := filepath.Join(t.TempDir(), "a.txt")
+	jf := filepath.Join(m.dir, r.Batch+".jsonl")
+	put(t, jf, strings.ReplaceAll(body(t, jf), `"from":"`+filepath.Join(d, "a.txt"), `"from":"`+out))
+	if u, err := m.Undo(r.Batch); err != nil || u.Moved != 0 {
+		t.Errorf("%+v %v", u, err)
+	}
+	gone(t, out)
+}
+
+func Test一批裡很多同名檔案(t *testing.T) {
+	files := map[string]string{}
+	for i := range 2*syncEvery + 5 {
+		files[fmt.Sprintf("%03d/同名.txt", i)] = fmt.Sprint(i)
+	}
+	d, m, _ := setup(t, files)
+	p := &plan.Plan{Root: d}
+	var mv []Move
+	for i := range len(files) {
+		rel := fmt.Sprintf("%03d/同名.txt", i)
+		fi, err := os.Lstat(filepath.Join(d, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := fsx.StatOf(fi)
+		p.Items = append(p.Items, &plan.Item{ID: i + 1, Rel: rel, Name: "同名.txt", Size: fi.Size(), Mod: fi.ModTime(), Dev: st.Dev, Ino: st.Ino})
+		mv = append(mv, Move{i + 1, "抽屜"})
+	}
+	r, err := m.Apply(p, mv)
+	if err != nil || r.Moved != len(files) {
+		t.Fatalf("%+v %v", r, err)
+	}
+	seen := map[string]bool{}
+	ents, _ := os.ReadDir(filepath.Join(d, "抽屜"))
+	for _, e := range ents {
+		seen[body(t, filepath.Join(d, "抽屜", e.Name()))] = true
+	}
+	if len(seen) != len(files) {
+		t.Errorf("只剩 %d 份內容，應該有 %d 份", len(seen), len(files))
+	}
+	if u, err := m.Undo(r.Batch); err != nil || u.Moved != len(files) {
+		t.Fatalf("%+v %v", u, err)
+	}
+	for n, b := range files {
+		if body(t, filepath.Join(d, n)) != b {
+			t.Errorf("%s 內容不對", n)
+		}
+	}
+}
+
+// 確認過抽屜之後、真的要搬之前，抽屜被換成捷徑。
+func Test搬的當下抽屜被換掉就不搬(t *testing.T) {
+	d, m, p := setup(t, map[string]string{"a.txt": "A"})
+	other := t.TempDir()
+	if err := os.Symlink(other, filepath.Join(d, "文件")); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(m.dir, "x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	s := &step{it: p.Items[0], drawer: filepath.Join(d, "文件"), src: filepath.Join(d, "a.txt"), dst: filepath.Join(d, "文件/a.txt")}
+	if err := s.move(&journal{f: f}, d, map[string]bool{}); err == nil {
+		t.Error("應該要停下來")
+	}
+	body(t, filepath.Join(d, "a.txt"))
+	gone(t, filepath.Join(other, "a.txt"))
 }

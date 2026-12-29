@@ -22,6 +22,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"baizigui/internal/ai"
 	"baizigui/internal/fsx"
@@ -47,11 +48,10 @@ type Options struct {
 
 // Server 保存目前掃描結果和提案。一次只服務一個人，所以只留最近的一份。
 type Server struct {
-	opt    Options
-	host   string
-	cookie string
-	mov    *mover.Mover
-	mux    *http.ServeMux
+	opt  Options
+	host string
+	mov  *mover.Mover
+	mux  *http.ServeMux
 
 	mu    sync.Mutex
 	cfg   Config
@@ -68,6 +68,8 @@ type Server struct {
 	last    atomic.Int64
 }
 
+const patience = 2 * time.Second
+
 type progress struct {
 	phase string
 	read  func() (done, total int64)
@@ -82,7 +84,6 @@ func New(opt Options) (*Server, error) {
 	s := &Server{
 		opt:    opt,
 		host:   fmt.Sprintf("127.0.0.1:%d", opt.Port),
-		cookie: fmt.Sprintf("baizi_%d", opt.Port),
 		mov:    m,
 		cfg:    loadConfig(filepath.Join(opt.DataDir, "config.json")),
 		plans:  map[string]*plan.Plan{},
@@ -110,6 +111,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /app.css", s.asset("app.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) { reply(w, map[string]bool{"ok": true}) })
 	mux.HandleFunc("POST /api/launch", s.launch)
+	mux.HandleFunc("POST /api/enter", s.enter)
 	mux.HandleFunc("GET /api/alive", s.alive)
 	mux.HandleFunc("GET /api/state", s.state)
 	mux.HandleFunc("GET /api/progress", s.progress)
@@ -132,7 +134,7 @@ func (s *Server) routes() {
 // ServeHTTP 先擋掉不是自己畫面發出的要求，再分派。
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
@@ -146,12 +148,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	if r.URL.Path == "/" && r.URL.Query().Get("c") != "" {
-		s.enter(w, r)
+	// 畫面本身沒有任何個人資料，不用通行碼；資料都在 /api/ 後面。
+	switch r.URL.Path {
+	case "/", "/app.js", "/app.css", "/api/enter":
+		s.mux.ServeHTTP(w, r)
 		return
 	}
 	if !s.authed(r) {
-		http.Error(w, "請從百子櫃 App 重新開啟。", http.StatusUnauthorized)
+		fail(w, http.StatusUnauthorized, "請從百子櫃 App 重新開啟。")
 		return
 	}
 	s.last.Store(time.Now().UnixNano())
@@ -165,12 +169,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
+// authed 只認標頭裡的通行碼。不用 cookie：cookie 不分連接埠，
+// 使用者打開同一台電腦上別的網站（127.0.0.1 的其他連接埠）時，瀏覽器會把它一起送過去。
 func (s *Server) authed(r *http.Request) bool {
-	if same(r.Header.Get("X-Baizi-Token"), s.opt.Token) {
-		return true
-	}
-	c, err := r.Cookie(s.cookie)
-	return err == nil && same(c.Value, s.opt.Token)
+	return same(r.Header.Get("X-Baizi-Token"), s.opt.Token)
 }
 
 // launch 換一張只能用一次、60 秒內有效的入場券，長期通行碼就不必出現在網址裡。
@@ -190,24 +192,24 @@ func (s *Server) EntryURL() string {
 	}
 	s.codes[code] = now.Add(time.Minute)
 	s.mu.Unlock()
-	return "http://" + s.host + "/?c=" + code
+	return "http://" + s.host + "/#c=" + code // 放在 # 後面，瀏覽器不會把它送出去或寫進 Referer
 }
 
+// enter 用入場券換通行碼。
 func (s *Server) enter(w http.ResponseWriter, r *http.Request) {
-	code := r.URL.Query().Get("c")
-	s.mu.Lock()
-	exp, ok := s.codes[code]
-	delete(s.codes, code)
-	s.mu.Unlock()
-	if (!ok || time.Now().After(exp)) && !s.authed(r) {
-		http.Error(w, "這個連結已經用過或過期了，請從百子櫃 App 重新開啟。", http.StatusUnauthorized)
+	var in struct{ Code string }
+	if !read(w, r, &in) {
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: s.cookie, Value: s.opt.Token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
-	// 用頁面跳轉而不是 303：從別的 App 開啟時，Strict cookie 在轉址鏈裡不會送出。
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Refresh", "0; url=/")
-	fmt.Fprint(w, `<!doctype html><meta charset="utf-8"><title>百子櫃</title><a href="/">開啟百子櫃</a>`)
+	s.mu.Lock()
+	exp, ok := s.codes[in.Code]
+	delete(s.codes, in.Code)
+	s.mu.Unlock()
+	if !ok || time.Now().After(exp) {
+		fail(w, http.StatusUnauthorized, "這個連結已經用過或過期了，請從百子櫃 App 重新開啟。")
+		return
+	}
+	reply(w, map[string]string{"token": s.opt.Token})
 }
 
 // Idle 回傳沒有人在看、也沒有工作在跑的時間。
@@ -218,6 +220,9 @@ func (s *Server) Idle() time.Duration {
 	return time.Since(time.Unix(0, s.last.Load()))
 }
 
+// 瀏覽器對同一個主機最多開 6 條連線，所有分頁共用。長連線太多，其他操作就全部卡住。
+const maxAlive = 2
+
 // alive 是一條長連線，讓伺服器知道畫面還開著；畫面關掉一陣子後程式就自己結束。
 func (s *Server) alive(w http.ResponseWriter, r *http.Request) {
 	fl, ok := w.(http.Flusher)
@@ -225,10 +230,13 @@ func (s *Server) alive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no stream", http.StatusInternalServerError)
 		return
 	}
-	s.viewers.Add(1)
 	defer s.viewers.Add(-1)
-	w.Header().Set("Content-Type", "text/event-stream")
-	fmt.Fprint(w, "retry: 2000\n\ndata: ok\n\n")
+	if s.viewers.Add(1) > maxAlive {
+		w.WriteHeader(http.StatusNoContent) // 畫面會過一陣子再來問，這樣也算還開著
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	fmt.Fprintln(w, "ok")
 	fl.Flush()
 	t := time.NewTicker(25 * time.Second)
 	defer t.Stop()
@@ -237,7 +245,7 @@ func (s *Server) alive(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-t.C:
-			if _, err := fmt.Fprint(w, ": \n\n"); err != nil {
+			if _, err := fmt.Fprintln(w, "ok"); err != nil {
 				return
 			}
 			fl.Flush()
@@ -335,10 +343,13 @@ func (s *Server) publicConfig() map[string]any {
 	return map[string]any{"useAI": s.cfg.UseAI, "provider": s.cfg.Provider, "preference": s.cfg.Preference, "profiles": profiles}
 }
 
+// begin 開始一件重工作。剛按取消時，上一件可能還在收尾，所以先等一下再說不行。
 func (s *Server) begin(w http.ResponseWriter, p *progress) bool {
-	if !s.heavy.TryLock() {
-		fail(w, http.StatusConflict, "上一件工作還沒做完")
-		return false
+	for end := time.Now().Add(patience); !s.heavy.TryLock(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			fail(w, http.StatusConflict, "上一件工作還沒做完")
+			return false
+		}
 	}
 	s.prog.Store(p)
 	return true
@@ -371,6 +382,9 @@ func (s *Server) resolve(raw string) (string, error) {
 	p, err := filepath.EvalSymlinks(raw)
 	if err != nil {
 		return "", err
+	}
+	if !utf8.ValidString(p) {
+		return "", errors.New("這個資料夾的名稱不是 UTF-8，沒辦法記錄復原位置，所以不處理")
 	}
 	fi, err := os.Stat(p)
 	if err != nil {

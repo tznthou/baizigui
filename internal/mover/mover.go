@@ -81,15 +81,93 @@ type Move struct {
 	Drawer string `json:"drawer"`
 }
 
-type journal struct{ f *os.File }
+type journal struct {
+	f    *os.File
+	torn bool // 上一行可能只寫了一半，下一行要先換行才不會黏在一起
+}
 
 func (j *journal) write(l line) error {
 	b, err := json.Marshal(l)
 	if err != nil {
 		return err
 	}
-	_, err = j.f.Write(append(b, '\n'))
+	b = append(b, '\n')
+	if j.torn {
+		b = append([]byte{'\n'}, b...)
+	}
+	_, err = j.f.Write(b)
+	j.torn = err != nil
 	return err
+}
+
+// intend 記下接下來要搬什麼，並確定已經寫進磁碟。沒有這一步，斷電時檔案搬了、紀錄卻可能還沒落地。
+func (j *journal) intend(steps ...*step) error {
+	for _, s := range steps {
+		st := fsx.StatOf(s.fi)
+		if err := j.write(line{Op: "try", N: s.n, From: s.src, To: s.dst, Size: s.fi.Size(), Dev: st.Dev, Ino: st.Ino}); err != nil {
+			return unwritable(err)
+		}
+	}
+	if err := j.f.Sync(); err != nil {
+		return unwritable(err)
+	}
+	return nil
+}
+
+// step 是一個檔案的搬動。
+type step struct {
+	n        int
+	it       *plan.Item
+	drawer   string // 抽屜的完整路徑
+	src, dst string
+	fi       os.FileInfo
+}
+
+// check 確認來源還是提案時的那個檔案。真的要搬之前會再確認一次。
+func (s *step) check(root string) error {
+	fi, err := os.Lstat(s.src)
+	if err != nil {
+		return errors.New("檔案已經不在原本的位置")
+	}
+	if !s.it.Same(fi) {
+		return errors.New("提案之後檔案有變動，先不搬")
+	}
+	if s.it.KeepRel != "" {
+		k, err := os.Lstat(filepath.Join(root, s.it.KeepRel))
+		if err != nil || k.Size() != s.it.KeepSize || !k.ModTime().Equal(s.it.KeepMod) {
+			return errors.New("要保留的那一份已經不在或改過，所以這份不搬")
+		}
+	}
+	s.fi = fi
+	return nil
+}
+
+// place 替檔案找一個沒人用的名字；taken 是這一輪已經預定、還沒搬進去的位置。
+func (s *step) place(taken map[string]bool) error {
+	ext := filepath.Ext(s.it.Name)
+	stem := strings.TrimSuffix(s.it.Name, ext)
+	if stem == "" {
+		stem, ext = s.it.Name, ""
+	}
+	for i := 1; i < 10000; i++ {
+		name := s.it.Name
+		if i > 1 {
+			name = fmt.Sprintf("%s %d%s", stem, i, ext)
+		}
+		dst := filepath.Join(s.drawer, name)
+		if taken[plan.Fold(dst)] {
+			continue
+		}
+		if _, err := os.Lstat(dst); err == nil {
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		taken[plan.Fold(dst)] = true
+		s.dst = dst
+		return nil
+	}
+	return errors.New("抽屜裡有太多同名檔案")
 }
 
 // Apply 依照使用者確認的內容搬檔案。
@@ -101,11 +179,7 @@ func (m *Mover) Apply(p *plan.Plan, moves []Move) (*Result, error) {
 	for _, it := range p.Items {
 		byID[it.ID] = it
 	}
-	type job struct {
-		it     *plan.Item
-		drawer string
-	}
-	var jobs []job
+	var steps []*step
 	seen := map[int]bool{}
 	for _, mv := range moves {
 		it := byID[mv.ID]
@@ -120,123 +194,142 @@ func (m *Mover) Apply(p *plan.Plan, moves []Move) (*Result, error) {
 		if err != nil {
 			return nil, fmt.Errorf("「%s」：%w", mv.Drawer, err)
 		}
-		jobs = append(jobs, job{it, d})
+		steps = append(steps, &step{n: len(steps) + 1, it: it, drawer: filepath.Join(p.Root, d), src: filepath.Join(p.Root, it.Rel)})
 	}
-	if len(jobs) == 0 {
+	if len(steps) == 0 {
 		return nil, errors.New("沒有要搬的檔案")
 	}
 
 	id, f, err := m.create()
 	if err != nil {
-		return nil, fmt.Errorf("寫不了復原紀錄，所以沒有搬任何檔案：%w", err)
+		return nil, fmt.Errorf("寫不了復原紀錄，所以沒有搬任何檔案：%s", explain(err))
 	}
 	defer f.Close()
-	j := &journal{f}
+	m.syncDir()
+	j := &journal{f: f}
 	if err := j.write(line{Op: "head", Root: p.Root, Kind: p.Kind, Time: m.now()}); err != nil {
-		return nil, fmt.Errorf("寫不了復原紀錄，所以沒有搬任何檔案：%w", err)
+		return nil, fmt.Errorf("寫不了復原紀錄，所以沒有搬任何檔案：%s", explain(err))
 	}
 
 	res := &Result{Batch: id, Failed: []Failure{}}
-	drawers := map[string]error{}
-	usedDrawers := map[string]bool{}
-	for n, jb := range jobs {
-		fail := func(why string) { res.Failed = append(res.Failed, Failure{jb.it.Rel, why}) }
-		src := filepath.Join(p.Root, jb.it.Rel)
-		fi, err := os.Lstat(src)
-		if err != nil {
-			fail("檔案已經不在原本的位置")
+	used := map[string]bool{}
+	for start := 0; start < len(steps); start += syncEvery {
+		group := steps[start:min(start+syncEvery, len(steps))]
+		ready := group[:0:0]
+		taken := map[string]bool{}
+		bad := map[string]error{}
+		for _, s := range group {
+			err := s.check(p.Root)
+			if err == nil {
+				key := plan.Fold(s.drawer)
+				if _, ok := bad[key]; !ok {
+					bad[key] = openDrawer(j, s.drawer)
+				}
+				err = bad[key]
+			}
+			if err == nil {
+				err = s.place(taken)
+			}
+			switch {
+			case errors.Is(err, errJournal):
+				return res, err
+			case err != nil:
+				res.fail(s, err)
+			default:
+				ready = append(ready, s)
+			}
+		}
+		if len(ready) == 0 {
 			continue
 		}
-		if !jb.it.Same(fi) {
-			fail("提案之後檔案有變動，先不搬")
-			continue
+		if err := j.intend(ready...); err != nil {
+			return res, err
 		}
-		if jb.it.KeepRel != "" {
-			k, err := os.Lstat(filepath.Join(p.Root, jb.it.KeepRel))
-			if err != nil || k.Size() != jb.it.KeepSize || !k.ModTime().Equal(jb.it.KeepMod) {
-				fail("要保留的那一份已經不在或改過，所以這份不搬")
+		for _, s := range ready {
+			err := s.move(j, p.Root, taken)
+			if errors.Is(err, errJournal) {
+				return res, err
+			}
+			if err != nil {
+				res.fail(s, err)
 				continue
 			}
+			used[plan.Fold(s.drawer)] = true
+			res.Moved++
+			res.Bytes += s.it.Alloc
 		}
-		key := plan.Fold(jb.drawer)
-		dst := filepath.Join(p.Root, jb.drawer)
-		derr, ok := drawers[key]
-		if !ok {
-			derr = openDrawer(j, dst)
-			drawers[key] = derr
-		}
-		if derr != nil {
-			fail(derr.Error())
-			continue
-		}
-		if err := moveInto(j, n+1, src, dst, jb.it, fi); err != nil {
-			if errors.Is(err, errJournal) {
-				return res, fmt.Errorf("復原紀錄寫不進去，已停在第 %d 個檔案：%w", n+1, err)
-			}
-			fail(explain(err))
-			continue
-		}
-		usedDrawers[key] = true
-		res.Moved++
-		res.Bytes += jb.it.Alloc
 	}
-	res.Drawers = len(usedDrawers)
+	res.Drawers = len(used)
 	return res, nil
 }
 
-var errJournal = errors.New("紀錄寫入失敗")
+// syncEvery 是一次寫進磁碟的筆數。每個檔案都等磁碟會很慢，分批等就不會。
+const syncEvery = 200
 
-func openDrawer(j *journal, dst string) error {
-	fi, err := os.Lstat(dst)
-	switch {
-	case err == nil && fi.IsDir():
-		return nil
-	case err == nil:
-		return errors.New("已經有同名的檔案或捷徑，抽屜開不了")
-	case !errors.Is(err, fs.ErrNotExist):
-		return errors.New(explain(err))
-	}
-	if err := j.write(line{Op: "mkdir", To: dst}); err != nil {
-		return errJournal
-	}
-	if err := os.Mkdir(dst, 0o755); err != nil {
-		return errors.New(explain(err))
-	}
-	return nil
+func (r *Result) fail(s *step, err error) {
+	r.Failed = append(r.Failed, Failure{s.it.Rel, explain(err)})
 }
 
-func moveInto(j *journal, n int, src, dstDir string, it *plan.Item, fi os.FileInfo) error {
-	ext := filepath.Ext(it.Name)
-	stem := strings.TrimSuffix(it.Name, ext)
-	if stem == "" {
-		stem, ext = it.Name, ""
+// syncDir 讓新建的紀錄檔本身也落地。有些檔案系統不支援，失敗就算了。
+func (m *Mover) syncDir() {
+	if d, err := os.Open(m.dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
 	}
-	st := fsx.StatOf(fi)
-	for i := 1; i < 1000; i++ {
-		name := it.Name
-		if i > 1 {
-			name = fmt.Sprintf("%s %d%s", stem, i, ext)
-		}
-		dst := filepath.Join(dstDir, name)
-		if _, err := os.Lstat(dst); err == nil {
-			continue
-		}
-		l := line{Op: "try", N: n, From: src, To: dst, Size: fi.Size(), Dev: st.Dev, Ino: st.Ino}
-		if err := j.write(l); err != nil {
-			return errJournal
-		}
-		err := fsx.RenameNoReplace(src, dst)
-		if errors.Is(err, fsx.ErrExists) {
-			continue
-		}
-		if err != nil {
+}
+
+var errJournal = errors.New("復原紀錄寫不進去，所以停下來了")
+
+func unwritable(err error) error { return fmt.Errorf("%w：%s", errJournal, explain(err)) }
+
+func openDrawer(j *journal, dst string) error {
+	err := isDrawer(dst)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := j.write(line{Op: "mkdir", To: dst}); err != nil {
+		return unwritable(err)
+	}
+	return os.Mkdir(dst, 0o755)
+}
+
+// move 真的搬檔案。預定的名字若剛好被別人占走，就換一個，並先把新名字記下來。
+func (s *step) move(j *journal, root string, taken map[string]bool) error {
+	for {
+		if err := s.check(root); err != nil {
 			return err
 		}
-		// done 寫不進去也不必中斷：復原時會用 try 記下的身分認出檔案。
-		_ = j.write(line{Op: "done", N: n, From: src, To: dst, Size: it.Alloc})
-		return nil
+		if err := isDrawer(s.drawer); err != nil {
+			return err
+		}
+		err := fsx.RenameNoReplace(s.src, s.dst)
+		if err == nil {
+			// done 寫不進去也不必中斷：復原時會用 try 記下的身分認出檔案。
+			_ = j.write(line{Op: "done", N: s.n, From: s.src, To: s.dst, Size: s.it.Alloc})
+			return nil
+		}
+		if !errors.Is(err, fsx.ErrExists) {
+			return err
+		}
+		if err := s.place(taken); err != nil {
+			return err
+		}
+		if err := j.intend(s); err != nil {
+			return err
+		}
 	}
-	return errors.New("抽屜裡有太多同名檔案")
+}
+
+// isDrawer 確認抽屜是真的資料夾，不是中途被換掉的捷徑。
+func isDrawer(dst string) error {
+	fi, err := os.Lstat(dst)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return errors.New("已經有同名的檔案或捷徑，抽屜開不了")
+	}
+	return nil
 }
 
 func explain(err error) string {
@@ -266,6 +359,16 @@ func (m *Mover) create() (string, *os.File, error) {
 		return id, f, err
 	}
 	return "", nil, errors.New("紀錄檔名稱用完了")
+}
+
+// is 認出檔案是不是當時記下的那一個。外接磁碟重新掛載後 Dev 可能會變，所以大小相同也算。
+func (o *op) is(path string) (os.FileInfo, bool) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return nil, false
+	}
+	st := fsx.StatOf(fi)
+	return fi, fi.Mode().IsRegular() && st.Ino == o.try.Ino && (st.Dev == o.try.Dev || fi.Size() == o.try.Size)
 }
 
 type record struct {
@@ -333,7 +436,36 @@ func (m *Mover) load(id string) (*record, error) {
 			r.undone = true
 		}
 	}
+	// 搬完還沒記下 done 就斷電的，看檔案在不在抽屜裡就知道。
+	for _, o := range r.ops {
+		if !o.done && !o.back {
+			if fi, ok := o.is(o.try.To); ok {
+				o.done, o.size = true, fsx.StatOf(fi).Alloc
+			}
+		}
+	}
 	return r, sc.Err()
+}
+
+// plain 確認 root 到 dir 之間都是真的資料夾。中間若被換成捷徑，搬過去就會跑到別的地方。
+func plain(root, dir string) error {
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		return errors.New("紀錄裡的位置不對，先不動它")
+	}
+	for p := dir; p != root; p = filepath.Dir(p) {
+		fi, err := os.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !fi.IsDir() {
+			return errors.New("資料夾被換成捷徑或檔案了，先不動它")
+		}
+	}
+	return nil
 }
 
 // Undo 把一批檔案搬回原位。後來被移走或原位已有新檔案的，會列出來，不硬搬。
@@ -352,37 +484,20 @@ func (m *Mover) Undo(id string) (*Result, error) {
 		return nil, err
 	}
 	defer f.Close()
-	j := &journal{f}
+	j := &journal{f: f, torn: true} // 上次可能斷在半行，先換行再寫
 	res := &Result{Batch: id, Failed: []Failure{}}
 	for i := len(r.ops) - 1; i >= 0; i-- {
 		o := r.ops[i]
-		if o.back {
+		if o.back || !o.done {
 			continue
-		}
-		fi, err := os.Lstat(o.try.To)
-		same := false
-		if err == nil {
-			st := fsx.StatOf(fi)
-			same = st.Ino == o.try.Ino && st.Dev == o.try.Dev
-		}
-		if !o.done && !same {
-			continue // 這一步當時沒有搬成
 		}
 		name := filepath.Base(o.try.To)
-		if err != nil {
-			res.Failed = append(res.Failed, Failure{name, "檔案已經不在抽屜裡"})
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(o.try.From), 0o755); err != nil {
-			res.Failed = append(res.Failed, Failure{name, explain(err)})
-			continue
-		}
-		if err := fsx.RenameNoReplace(o.try.To, o.try.From); err != nil {
-			why := explain(err)
-			if errors.Is(err, fsx.ErrExists) {
-				why = "原本的位置已經有同名檔案，先留在抽屜裡"
+		if err := o.putBack(r.head.Root); err != nil {
+			if _, home := o.is(o.try.From); home {
+				_ = j.write(line{Op: "back", To: o.try.To}) // 上次放回去了，只是來不及記
+				continue
 			}
-			res.Failed = append(res.Failed, Failure{name, why})
+			res.Failed = append(res.Failed, Failure{name, explain(err)})
 			continue
 		}
 		_ = j.write(line{Op: "back", To: o.try.To})
@@ -398,8 +513,32 @@ func (m *Mover) Undo(id string) (*Result, error) {
 	return res, nil
 }
 
+func (o *op) putBack(root string) error {
+	if err := errors.Join(plain(root, filepath.Dir(o.try.To)), plain(root, filepath.Dir(o.try.From))); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(o.try.To)
+	if err != nil {
+		return errors.New("檔案已經不在抽屜裡")
+	}
+	if !fi.Mode().IsRegular() {
+		return errors.New("抽屜裡的同名項目已經不是原本的檔案")
+	}
+	if err := os.MkdirAll(filepath.Dir(o.try.From), 0o755); err != nil {
+		return err
+	}
+	err = fsx.RenameNoReplace(o.try.To, o.try.From)
+	if errors.Is(err, fsx.ErrExists) {
+		return errors.New("原本的位置已經有同名檔案，先留在抽屜裡")
+	}
+	return err
+}
+
 // removeIfEmpty 收掉自己建立、而且已經空了的抽屜。Finder 會自動放 .DS_Store，不算內容。
 func removeIfEmpty(dir string) {
+	if isDrawer(dir) != nil {
+		return // 被換成捷徑的話，不能動到捷徑另一頭
+	}
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return
