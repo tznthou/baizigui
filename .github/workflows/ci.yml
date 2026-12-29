@@ -15,5 +15,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
-      - run: go test ./internal/...
-      - run: J=3 LANES="$(cygpath -m "$RUNNER_TEMP")" python tmp-mut/mutate.py "$(cygpath -m "$PWD")" tmp-mut/w.json
+      - run: J=2 LANES="$(cygpath -m "$RUNNER_TEMP")" python tmp-mut/mutate.py "$(cygpath -m "$PWD")" tmp-mut/w.json

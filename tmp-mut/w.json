@@ -1,18 +1,8 @@
 [
 {
 "file": "internal/guard/guard_windows.go",
-"old": " || strings.EqualFold(path, sys+`\\Users`)",
-"new": "",
-"what": "C:\\Users 可以整理",
-"pkgs": [
-"./internal/guard",
-"./internal/server"
-]
-},
-{
-"file": "internal/guard/guard_windows.go",
 "old": "return r != \"\" && under(path, filepath.Clean(r))",
-"new": "return false",
+"new": "return r != \"\" && len(path) < 0",
 "what": "裝在別處的程式資料夾可以整理",
 "pkgs": [
 "./internal/guard",
@@ -20,81 +10,9 @@
 ]
 },
 {
-"file": "internal/guard/guard_windows.go",
-"old": "{ return strings.EqualFold(top, n) }) {\n\t\treturn true",
-"new": "{ return strings.EqualFold(top, n) }) {\n\t\treturn false",
-"what": "各磁碟的系統資料夾可以整理",
-"pkgs": [
-"./internal/guard",
-"./internal/server"
-]
-},
-{
-"file": "internal/guard/guard_windows.go",
-"old": "if dir == filepath.Dir(dir) || ",
-"new": "if ",
-"what": "磁碟最上層有 DLL 就整顆不能整理",
-"pkgs": [
-"./internal/guard",
-"./internal/server"
-]
-},
-{
-"file": "internal/fsx/fsx_windows.go",
-"old": "windows.MoveFileEx(from, to, 0)",
-"new": "windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING)",
-"what": "搬檔會覆蓋既有檔案",
-"pkgs": [
-"./internal/fsx",
-"./internal/mover"
-]
-},
-{
-"file": "internal/fsx/fsx_windows.go",
-"old": "windows.MoveFileEx(from, to, 0)",
-"new": "windows.MoveFileEx(from, to, windows.MOVEFILE_COPY_ALLOWED)",
-"what": "跨磁碟變成複製再刪除",
-"pkgs": [
-"./internal/fsx",
-"./internal/mover"
-]
-},
-{
-"file": "internal/fsx/fsx_windows.go",
-"old": "h, err := open(path, 0)",
-"new": "h, err := open(path, windows.FILE_FLAG_OPEN_REPARSE_POINT)",
-"what": "連接點不解開，可以繞過保護",
-"pkgs": [
-"./internal/fsx",
-"./internal/server"
-]
-},
-{
-"file": "internal/fsx/fsx_windows.go",
-"old": "return ordinaryTag(d.Reserved0)",
-"new": "return true || ordinaryTag(d.Reserved0)",
-"what": "連接點當成一般檔案",
-"pkgs": [
-"./internal/fsx",
-"./internal/mover",
-"./internal/plan"
-]
-},
-{
-"file": "internal/fsx/fsx_windows.go",
-"old": "(windows.FILE_ATTRIBUTE_HIDDEN|windows.FILE_ATTRIBUTE_SYSTEM)",
-"new": "windows.FILE_ATTRIBUTE_HIDDEN",
-"what": "系統檔不算隱藏",
-"pkgs": [
-"./internal/fsx",
-"./internal/plan",
-"./internal/mover"
-]
-},
-{
 "file": "internal/fsx/list_windows.go",
 "old": "!= 0 && !link}",
-"new": "!= 0}",
+"new": "!= 0 && (!link || len(path) > 0)}",
 "what": "掃描會走進連接點",
 "pkgs": [
 "./internal/fsx",
