@@ -50,11 +50,11 @@
 
 ## 安裝
 
-目前沒有正式發布頁。到 [Actions](https://github.com/tznthou/baizigui/actions/workflows/ci.yml) 打開最近一次手動觸發（workflow_dispatch）且成功的執行，在頁面下方的 Artifacts 下載。檔案保留 90 天，過期了就重新觸發一次，或照[開發](#開發)的方式自己打包。
+到[最新版的下載頁](https://github.com/tznthou/baizigui/releases/latest)下載。每一版都在 Mac 和 Windows 上跑完自動測試才會發布。也可以照[開發](#開發)的方式自己打包。
 
 ### Mac
 
-需要 macOS 13 以上，Apple 晶片和 Intel 都能用。下載 `baizigui-mac`，解壓縮後把 `百子櫃.app` 拖進「應用程式」。App 沒有 Apple 開發者簽章，第一次打開會被擋，先在終端機執行一次：
+需要 macOS 13 以上，Apple 晶片和 Intel 都能用。下載 `baizigui-mac.zip`，解壓縮後把 `百子櫃.app` 拖進「應用程式」。App 沒有 Apple 開發者簽章，第一次打開會被擋，先在終端機執行一次：
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/百子櫃.app
@@ -64,7 +64,7 @@ xattr -dr com.apple.quarantine /Applications/百子櫃.app
 
 ### Windows
 
-需要 64 位元的 Windows 10 或 11。下載 `baizigui-windows`，解壓縮後把 `百子櫃.exe` 放在你想放的地方，點兩下就能用，不用安裝。
+需要 64 位元的 Windows 10 或 11。下載 `baizigui-windows.zip`，解壓縮後把 `百子櫃.exe` 放在你想放的地方，點兩下就能用，不用安裝。
 
 執行檔沒有程式碼簽章，第一次打開可能出現「Windows 已保護您的電腦」。確認檔案是從這個儲存庫下載的，再按「其他資訊」和「仍要執行」。
 
@@ -229,6 +229,8 @@ build/package-windows.sh   # 打包 Windows 版，任何系統都能跑
 build/smoke.sh             # 對打包好的 Mac App 做一輪操作
 python build/smoke-windows.py dist/windows/百子櫃.exe   # 同上，在 Windows 上跑
 ```
+
+發布新版：改 `main.go` 的版號，合併進 `main`。GitHub Actions 會在 Mac 和 Windows 上測試、打包，全部通過才打 tag 並放到發布頁。
 
 `BAIZIGUI_DATA` 可以改設定和紀錄的存放位置。
 

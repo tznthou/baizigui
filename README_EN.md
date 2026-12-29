@@ -50,11 +50,11 @@ Sorting works offline with built-in rules. Connect an AI and it can also read me
 
 ## Install
 
-There is no release page yet. Open [Actions](https://github.com/tznthou/baizigui/actions/workflows/ci.yml), pick the latest successful run that was started by hand (workflow_dispatch), and download from Artifacts at the bottom. GitHub keeps them for 90 days. After that, start a new run or build it yourself as shown under [Development](#development).
+Download from the [latest release](https://github.com/tznthou/baizigui/releases/latest). Every version passes automated tests on Mac and Windows before it is published. You can also build it yourself as shown under [Development](#development).
 
 ### Mac
 
-Needs macOS 13 or later, built for both Apple silicon and Intel. Download `baizigui-mac`, unzip it and drag `百子櫃.app` into Applications. The app has no Apple developer signature, so macOS blocks the first launch. Run this once in Terminal:
+Needs macOS 13 or later, built for both Apple silicon and Intel. Download `baizigui-mac.zip`, unzip it and drag `百子櫃.app` into Applications. The app has no Apple developer signature, so macOS blocks the first launch. Run this once in Terminal:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/百子櫃.app
@@ -64,7 +64,7 @@ macOS asks for permission the first time you look at folders like Downloads. Vie
 
 ### Windows
 
-Needs 64-bit Windows 10 or 11. Download `baizigui-windows`, unzip it, put `百子櫃.exe` wherever you like and double-click it. There is no installer.
+Needs 64-bit Windows 10 or 11. Download `baizigui-windows.zip`, unzip it, put `百子櫃.exe` wherever you like and double-click it. There is no installer.
 
 The executable is not code-signed, so you may see "Windows protected your PC". Check that the file came from this repository, then choose "More info" and "Run anyway".
 
@@ -229,6 +229,8 @@ build/package-windows.sh   # package for Windows, runs on any system
 build/smoke.sh             # exercise the packaged Mac app
 python build/smoke-windows.py dist/windows/百子櫃.exe   # the same, on Windows
 ```
+
+To release, change the version in `main.go` and merge into `main`. GitHub Actions tests and packages on Mac and Windows, then tags and publishes only if everything passes.
 
 Set `BAIZIGUI_DATA` to keep settings and logs somewhere else.
 
