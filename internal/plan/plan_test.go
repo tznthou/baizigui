@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"baizigui/internal/kind"
 	"baizigui/internal/fsx"
+	"baizigui/internal/kind"
 )
 
 func put(t *testing.T, path, data string) {

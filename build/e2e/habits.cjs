@@ -63,7 +63,7 @@ await step('抽屜名稱',async()=>{
   ok(await p.getAttribute(`.drawer[data-drawer="${other}"]`,'aria-pressed')==='true'&&await p.locator('.drawer[data-drawer="旅行"]').count()===1,'改完名稱直接點別的抽屜，點一次就會打開');
   await p.click('.drawer[data-drawer="旅行"]');await p.focus('.trayhead input.name');await p.evaluate(()=>{const e=new KeyboardEvent('keydown',{key:'Enter',keyCode:229,bubbles:true});document.activeElement.dispatchEvent(e)});ok(await p.evaluate(()=>document.activeElement.classList.contains('name')),'用注音選字按 Enter，游標不會跳走');
   await p.click(`.drawer[data-drawer="${other}"]`);await p.fill('.trayhead input.name','a/b');await p.click('#apply');await p.waitForTimeout(600);ok(await p.isVisible('#v-plan')&&await p.isVisible('#toast'),'名稱不合格時，按「收進抽屜」不會照舊名稱搬下去');
-  ok(await p.inputValue('.trayhead input.name')==='a/b','打錯的名稱留著讓人改');await p.click('#toast-x').catch(()=>{});await p.fill('.trayhead input.name','帳單');await p.press('.trayhead input.name','Enter');await p.waitForSelector('.drawer[data-drawer="帳單"]');
+  ok(await p.inputValue('.trayhead input.name')==='a/b','打錯的名稱留著讓人改');await p.click('#toast-x').catch(()=>{});await p.click(`.drawer[data-drawer="${other}"]`);ok((await p.textContent('#toast-text')).includes('「a/b」不能用，先沿用原本的名稱'),'名稱打錯就去開別的抽屜，會說明換回原本的名稱');await p.click('.drawer[data-drawer="旅行"]');await p.fill('.trayhead input.name','帳單');await p.press('.trayhead input.name','Enter');await p.waitForSelector('.drawer[data-drawer="帳單"]');
   await p.focus(`.drawer[data-drawer="旅行"]`);await p.keyboard.press('Enter');ok(await p.evaluate(()=>document.activeElement.dataset.drawer==='旅行'),'用鍵盤開抽屜，焦點留在那一格')});
 
 for(const [w,h] of [[1100,620],[800,600],[390,700]])await step(`${w}×${h}`,async()=>{await p.setViewportSize({width:w,height:h});await p.waitForTimeout(200);
