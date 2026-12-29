@@ -35,6 +35,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSRemovableVolumesUsageDescription</key><string>百子櫃要看到外接磁碟的檔案，才能顯示空間和幫你分抽屜。</string>
 </dict></plist>
 PLIST
+# 要在簽章之前放進去，不然簽章會失效。
+go run ./build/licenses "$APP/Contents/Resources/LICENSES.txt"
 plutil -lint "$APP/Contents/Info.plist"
 codesign --force --sign - --timestamp=none "$APP"
 codesign --verify --strict --verbose=1 "$APP"
