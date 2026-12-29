@@ -170,8 +170,16 @@ func (s *step) place(taken map[string]bool) error {
 	return errors.New("抽屜裡有太多同名檔案")
 }
 
+// Watch 在每個檔案真的搬好之後被呼叫，讓畫面知道它去了哪一格。
+type Watch func(name, drawer string)
+
 // Apply 依照使用者確認的內容搬檔案。
 func (m *Mover) Apply(p *plan.Plan, moves []Move) (*Result, error) {
+	return m.ApplyWatch(p, moves, func(string, string) {})
+}
+
+// ApplyWatch 跟 Apply 一樣，並逐一回報搬好的檔案。
+func (m *Mover) ApplyWatch(p *plan.Plan, moves []Move, watch Watch) (*Result, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -257,6 +265,7 @@ func (m *Mover) Apply(p *plan.Plan, moves []Move) (*Result, error) {
 			used[plan.Fold(s.drawer)] = true
 			res.Moved++
 			res.Bytes += s.it.Alloc
+			watch(s.it.Name, filepath.Base(s.drawer))
 		}
 	}
 	res.Drawers = len(used)
@@ -468,6 +477,11 @@ func plain(root, dir string) error {
 
 // Undo 把一批檔案搬回原位。後來被移走或原位已有新檔案的，會列出來，不硬搬。
 func (m *Mover) Undo(id string) (*Result, error) {
+	return m.UndoWatch(id, func(string, string) {})
+}
+
+// UndoWatch 跟 Undo 一樣，並逐一回報放回去的檔案和它原本待的抽屜。
+func (m *Mover) UndoWatch(id string, watch Watch) (*Result, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, err := m.load(id)
@@ -501,6 +515,7 @@ func (m *Mover) Undo(id string) (*Result, error) {
 		_ = j.write(line{Op: "back", To: o.try.To})
 		res.Moved++
 		res.Bytes += o.size
+		watch(filepath.Base(o.try.From), filepath.Base(filepath.Dir(o.try.To)))
 	}
 	for _, d := range r.mkdirs {
 		removeIfEmpty(d)

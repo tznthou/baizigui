@@ -196,7 +196,7 @@ func TestClean找重複(t *testing.T) {
 		t.Fatalf("得到 %v", got)
 	}
 	for _, it := range p.Items {
-		if it.Rel == "原圖 (1).jpg" && it.KeepRel != "相簿/原圖.jpg" && it.KeepRel != "硬連結.jpg" {
+		if it.Rel == "原圖 (1).jpg" && it.KeepRel != filepath.FromSlash("相簿/原圖.jpg") && it.KeepRel != "硬連結.jpg" {
 			t.Errorf("保留的是 %q", it.KeepRel)
 		}
 	}

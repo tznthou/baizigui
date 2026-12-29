@@ -45,11 +45,11 @@ const num = (n) => n.toLocaleString('zh-TW');
 function toast(msg) { $('toast-text').textContent = vis(msg); $('toast').hidden = false; }
 $('toast-x').onclick = () => { $('toast').hidden = true; };
 
-async function api(path, body, signal) {
+async function api(path, body, signal, job = '') {
   let r;
   try {
     r = await fetch('/api/' + path, body === undefined ? { signal, headers: { 'X-Baizi-Token': token } } : {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Baizi-Token': token }, body: JSON.stringify(body), signal,
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Baizi-Token': token, 'X-Baizi-Job': job }, body: JSON.stringify(body), signal,
     });
   } catch (e) {
     if (e.name === 'AbortError') throw e;
@@ -67,39 +67,65 @@ function show(v) {
   if (v === 'map') drawTiles();
 }
 
-/* 長工作：顯示進度、可取消，失敗就回到原本的畫面 */
-async function work(text, fn, canCancel = true) {
+/* 長工作：顯示進度、可取消，失敗就回到原本的畫面。
+   flow 有值時同時播放檔案流動的動畫，工作做完會等它播完；隨時可以略過。 */
+let jobs = 0;
+async function work(text, fn, { cancel = true, flow = null } = {}) {
   const back = st.view === 'busy' ? 'home' : st.view;
+  const job = `${Date.now()}-${++jobs}`;
   $('toast').hidden = true;
   $('busy-text').textContent = text;
   $('busy-sub').textContent = '';
-  $('cancel').hidden = !canCancel;
+  $('cancel').hidden = !cancel;
+  $('skip').hidden = true;
+  $('pulls').hidden = !!flow;
+  $('flow-now').hidden = !flow;
   st.abort = new AbortController();
   show('busy');
-  const timer = setInterval(async () => {
+  if (flow) Flow.open({ ...flow, still: st.info.settings.still });
+  let seen = 0, asking = null;
+  const ask = async () => {
     try {
-      const p = await api('progress');
+      const p = await api(`progress?job=${job}&after=${seen}`);
       if (p.phase === 'plan' && p.b > 0) $('busy-sub').textContent = `AI 已判斷 ${num(p.a)} / ${num(p.b)} 個檔案`;
       else if (p.phase === 'scan' && p.a) $('busy-sub').textContent = `${num(p.a)} 個檔案，${size(p.b)}`;
       else if (p.phase === 'clean' && p.a) $('busy-sub').textContent = `看過 ${num(p.a)} 個檔案，比對了 ${size(p.b)}`;
+      if (flow && p.flow) {
+        if (p.kinds) Flow.pile(p.kinds);
+        seen += p.flow.length;
+        Flow.add(p.flow);
+      }
     } catch { /* 進度讀不到不影響工作 */ }
-  }, 500);
+  };
+  // 上一次還沒問完就不問，免得同一批檔案收到兩次
+  const timer = setInterval(() => { asking = asking || ask().finally(() => { asking = null; }); }, flow ? 200 : 500);
   try {
-    return await fn(st.abort.signal);
+    const r = await fn(st.abort.signal, job);
+    if (flow) {
+      clearInterval(timer);
+      $('cancel').hidden = true;
+      await asking;
+      await ask();
+      $('skip').hidden = false;
+      await Flow.finish();
+    }
+    return r;
   } catch (e) {
     show(back);
     if (e.name !== 'AbortError') toast(e.message);
     return null;
   } finally {
     clearInterval(timer);
+    if (flow) Flow.close();
     st.abort = null;
   }
 }
+$('skip').onclick = () => Flow.skip();
 $('cancel').onclick = () => st.abort && st.abort.abort();
 
 /* ---------- 空間圖 ---------- */
 async function openFolder(path) {
-  const m = await work('正在看這個資料夾', (s) => api('scan', { path }, s));
+  const m = await work('正在看這個資料夾', (s, job) => api('scan', { path }, s, job));
   if (!m) return;
   st.root = m.path;
   setMap(m);
@@ -177,6 +203,7 @@ function layout(items, W, H) {
   return out;
 }
 function label(t) { return t.name + (t.pkg ? '（套件）' : ''); }
+let drawn = null;
 function drawTiles() {
   const box = $('tiles'), m = st.map;
   if (!m || box.hidden || st.view !== 'map') return;
@@ -186,6 +213,9 @@ function drawTiles() {
       el('p', {}, m.files ? '內容可能只存在雲端。' : '換一個資料夾看看。')));
     return;
   }
+  // 視窗大小一變就會重畫，鍵盤停在哪一塊要留著
+  const at = drawn === m ? [...box.children].indexOf(document.activeElement) : -1;
+  drawn = m;
   const rects = layout(items, box.clientWidth, box.clientHeight);
   box.replaceChildren(...rects.map(([x, y, w, h], i) => {
     const t = items[i], open = t.dir && !t.pkg && !t.lock;
@@ -202,6 +232,7 @@ function drawTiles() {
     if ((onMac() || onWin()) && t.path) b.addEventListener('dblclick', () => open || reveal(t.path));
     return b;
   }));
+  if (at >= 0) box.children[at].focus({ preventScroll: true });
 }
 function drawTable() {
   const m = st.map;
@@ -227,7 +258,7 @@ const STAY = '';
 async function makePlan(kind) {
   const path = st.map.path, useAI = $('use-ai').checked;
   const text = kind === 'clean' ? '正在比對檔案內容' : useAI ? '正在請 AI 判斷' : '正在分類';
-  const r = await work(text, (s) => (kind === 'clean' ? api('clean', { path }, s) : api('plan', { path, useAI, preference: $('pref').value }, s)));
+  const r = await work(text, (s, job) => (kind === 'clean' ? api('clean', { path }, s, job) : api('plan', { path, useAI, preference: $('pref').value }, s, job)), { flow: {} });
   if (!r) return;
   st.plan = r.plan; st.picked.clear(); st.extra = [];
   const notes = [...r.plan.notes];
@@ -400,7 +431,7 @@ function drawTray(g) {
 $('apply').onclick = async () => {
   const moves = st.plan.items.filter((i) => i.drawer !== STAY).map((i) => ({ id: i.id, drawer: i.drawer }));
   const kind = st.plan.kind;
-  const r = await work('正在收進抽屜', () => api('apply', { plan: st.plan.id, moves }), false);
+  const r = await work('正在收進抽屜', (_, job) => api('apply', { plan: st.plan.id, moves }, undefined, job), { cancel: false, flow: {} });
   if (r) finish(r, kind);
 };
 function finish(r, kind) {
@@ -412,7 +443,7 @@ function finish(r, kind) {
   show('done');
 }
 async function undo(batch) {
-  const r = await work('正在放回原位', () => api('undo', { batch }), false);
+  const r = await work('正在放回原位', (_, job) => api('undo', { batch }, undefined, job), { cancel: false, flow: { back: true } });
   if (r) finish(r, 'undo');
 }
 $('done-undo').onclick = () => undo(st.batch);
@@ -442,13 +473,13 @@ function fillSettings(p) {
   $('s-models').replaceChildren(); say('');
 }
 function say(t, bad) { $('s-msg').textContent = t; $('s-msg').className = bad ? 'bad' : 'muted'; }
-const form = () => ({ useAI: $('s-use').checked, provider: $('s-provider').value, baseURL: $('s-base').value, model: $('s-model').value, key: $('s-key').value, clearKey: $('s-clear').checked });
+const form = () => ({ useAI: $('s-use').checked, still: !$('s-motion').checked, provider: $('s-provider').value, baseURL: $('s-base').value, model: $('s-model').value, key: $('s-key').value, clearKey: $('s-clear').checked });
 function syncAI() {
   const s = st.info.settings;
   $('use-ai').checked = s.useAI; $('ai-more').hidden = !s.useAI;
   $('ai-name').textContent = s.profiles[s.provider].model || PROVIDER[s.provider];
 }
-$('open-settings').onclick = () => { $('s-use').checked = st.info.settings.useAI; fillSettings(st.info.settings.provider); $('d-settings').showModal(); };
+$('open-settings').onclick = () => { $('s-use').checked = st.info.settings.useAI; $('s-motion').checked = !st.info.settings.still; fillSettings(st.info.settings.provider); $('d-settings').showModal(); };
 $('s-provider').onchange = (e) => fillSettings(e.target.value);
 $('use-ai').onchange = (e) => { $('ai-more').hidden = !e.target.checked; };
 async function tryAI(btn, fn) {
