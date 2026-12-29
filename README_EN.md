@@ -4,6 +4,7 @@
 [![Vanilla JS](https://img.shields.io/badge/Vanilla-JavaScript-f7df1e.svg)](internal/server/web)
 ![macOS 13+](https://img.shields.io/badge/macOS-13+-000000.svg)
 ![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4.svg)
+[![MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 [Install](#install) | [Connect an AI](#connect-an-ai) | [Known limits](#known-limits) | [Design notes (Chinese)](design-system/decisions.md) | [中文](README.md)
 
@@ -288,8 +289,10 @@ baizigui/
 
 ## License
 
-No license has been chosen yet. The repository is private for now, and one will be added before it goes public.
+Released under the [MIT](LICENSE) license.
+
+The Go packages it uses carry their own licenses, collected in `LICENSES.txt`: inside the zip on Windows, and under "Show Package Contents" → `Contents/Resources` in the Mac app.
 
 ## Author
 
-子超 - [@tznthou](https://github.com/tznthou)
+[@tznthou](https://github.com/tznthou)

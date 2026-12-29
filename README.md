@@ -4,6 +4,7 @@
 [![Vanilla JS](https://img.shields.io/badge/Vanilla-JavaScript-f7df1e.svg)](internal/server/web)
 ![macOS 13+](https://img.shields.io/badge/macOS-13+-000000.svg)
 ![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4.svg)
+[![MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 [安裝](#安裝) | [接 AI](#接-ai) | [已知限制](#已知限制) | [設計決定](design-system/decisions.md) | [English](README_EN.md)
 
@@ -288,8 +289,10 @@ baizigui/
 
 ## 授權
 
-尚未指定授權。儲存庫目前是私人的，公開前會補上。
+本專案採用 [MIT](LICENSE) 授權。
+
+用到的 Go 套件各有自己的授權，全文收在 `LICENSES.txt`：Windows 版在壓縮檔裡，Mac 版在 App 的「顯示套件內容」→ `Contents/Resources`。
 
 ## 作者
 
-子超 - [@tznthou](https://github.com/tznthou)
+[@tznthou](https://github.com/tznthou)
