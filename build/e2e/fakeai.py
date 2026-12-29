@@ -16,6 +16,10 @@ class H(http.server.BaseHTTPRequestHandler):
                 m=re.match(r'IMG_42(1\d)',f['name'])
                 r.append({"id":f['id'],"about":"金閣寺的池塘和倒影" if m else "看過內容："+f['name'][:12],"name":f"京都金閣寺 {m[1]}" if m else ""})
             return s.out({"choices":[{"message":{"content":json.dumps({"files":r})},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5}})
+        if q.get('want'): # 跨資料夾彙整：只挑提到的，其他留在原地
+            g={k:[f['id'] for f in q['files'] if k in f['name']] for k in ['發票','報價單'] if k in q['want']};used=sum(g.values(),[])
+            a={"drawers":[{"name":k,"why":k+"收在一起","ids":v} for k,v in g.items() if v],"stay":[f['id'] for f in q['files'] if f['id'] not in used]}
+            return s.out({"choices":[{"message":{"content":json.dumps(a)},"finish_reason":"stop"}],"usage":{"prompt_tokens":1840,"completion_tokens":310}})
         g={}
         for f in q['files']:
             n=f['name'];k='設計課' if '設計' in n or 'Figma' in n else '京都旅行' if '金閣' in n or 'IMG' in n else '帳務' if re.search('發票|帳單|invoice|預算|報表',n) else 'Screenshots' if '截圖' in n else None

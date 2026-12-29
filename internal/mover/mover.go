@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -123,6 +124,7 @@ type step struct {
 	it       *plan.Item
 	drawer   string // 抽屜的完整路徑；只改名的話就是原本的資料夾
 	name     string // 搬過去後的檔名
+	stay     bool   // 只改名，留在原本的資料夾
 	src, dst string
 	fi       os.FileInfo
 }
@@ -215,7 +217,7 @@ func (m *Mover) ApplyWatch(p *plan.Plan, moves []Move, watch Watch) (*Result, er
 			if plan.Fold(s.name) == plan.Fold(it.Name) {
 				return nil, fmt.Errorf("「%s」沒有要改", it.Name)
 			}
-			s.drawer = filepath.Dir(s.src)
+			s.drawer, s.stay = filepath.Dir(s.src), true
 		} else {
 			d, err := plan.CleanDrawer(mv.Drawer)
 			if err != nil {
@@ -228,6 +230,16 @@ func (m *Mover) ApplyWatch(p *plan.Plan, moves []Move, watch Watch) (*Result, er
 	if len(steps) == 0 {
 		return nil, errors.New("沒有要搬的檔案")
 	}
+	// 重複的那份要先搬：搬之前會確認保留的那份還在原位，而保留的那份可能也在這一批裡。
+	slices.SortStableFunc(steps, func(a, b *step) int {
+		switch x, y := a.it.KeepRel != "", b.it.KeepRel != ""; {
+		case x && !y:
+			return -1
+		case y && !x:
+			return 1
+		}
+		return 0
+	})
 
 	id, f, err := m.create()
 	if err != nil {
@@ -249,6 +261,9 @@ func (m *Mover) ApplyWatch(p *plan.Plan, moves []Move, watch Watch) (*Result, er
 		bad := map[string]error{}
 		for _, s := range group {
 			err := s.check(p.Root)
+			if err == nil && !s.stay && sameDir(filepath.Dir(s.src), s.drawer) {
+				err = errors.New("已經在這個抽屜裡了") // 照搬的話會變成「檔名 2」
+			}
 			if err == nil {
 				key := plan.Fold(s.drawer)
 				if _, ok := bad[key]; !ok {
@@ -283,8 +298,9 @@ func (m *Mover) ApplyWatch(p *plan.Plan, moves []Move, watch Watch) (*Result, er
 				res.fail(s, err)
 				continue
 			}
-			drawer := inside(p.Root, s.drawer)
-			if drawer != "" {
+			drawer := ""
+			if !s.stay {
+				drawer = filepath.Base(s.drawer)
 				used[plan.Fold(s.drawer)] = true
 			} else {
 				res.Stayed++
@@ -301,12 +317,13 @@ func (m *Mover) ApplyWatch(p *plan.Plan, moves []Move, watch Watch) (*Result, er
 	return res, nil
 }
 
-// inside 是抽屜的名稱；檔案留在原本的資料夾時是空字串。
-func inside(root, dir string) string {
-	if dir == root {
-		return ""
+func sameDir(a, b string) bool {
+	x, err := os.Stat(a)
+	if err != nil {
+		return false
 	}
-	return filepath.Base(dir)
+	y, err := os.Stat(b)
+	return err == nil && os.SameFile(x, y)
 }
 
 // syncEvery 是一次寫進磁碟的筆數。每個檔案都等磁碟會很慢，分批等就不會。
@@ -554,7 +571,11 @@ func (m *Mover) UndoWatch(id string, watch Watch) (*Result, error) {
 		_ = j.write(line{Op: "back", To: o.try.To})
 		res.Moved++
 		res.Bytes += o.size
-		watch(filepath.Base(o.try.From), inside(r.head.Root, filepath.Dir(o.try.To)))
+		drawer := filepath.Base(filepath.Dir(o.try.To))
+		if filepath.Dir(o.try.To) == filepath.Dir(o.try.From) {
+			drawer = "" // 只改過名，沒有離開原本的資料夾
+		}
+		watch(filepath.Base(o.try.From), drawer)
 	}
 	for _, d := range r.mkdirs {
 		removeIfEmpty(d)

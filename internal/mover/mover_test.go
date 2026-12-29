@@ -603,3 +603,99 @@ func Test不合格的新檔名一個都不搬(t *testing.T) {
 	}
 	gone(t, filepath.Join(d, "抽屜"))
 }
+
+func gathered(t *testing.T, files map[string]string, picks ...string) (string, *Mover, *plan.Plan, map[string]*plan.Item) {
+	t.Helper()
+	d, m, _ := setup(t, files)
+	var ps []plan.Pick
+	for _, x := range picks {
+		ps = append(ps, plan.Pick{Rel: x, Deep: true})
+	}
+	p, err := plan.Gather(context.Background(), d, "", ps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]*plan.Item{}
+	for _, it := range p.Items {
+		by[filepath.ToSlash(it.Rel)] = it
+	}
+	return d, m, p, by
+}
+
+func Test跨資料夾彙整後可以完全復原(t *testing.T) {
+	files := map[string]string{"2026/甲/發票.pdf": "甲", "2026/乙/發票.pdf": "乙", "2025/舊/發票.pdf": "舊", "2025/舊/合約.pdf": "合約"}
+	d, m, p, by := gathered(t, files, "2025", "2026")
+	r, err := m.Apply(p, []Move{
+		{ID: by["2025/舊/發票.pdf"].ID, Drawer: "發票"},
+		{ID: by["2026/甲/發票.pdf"].ID, Drawer: "發票", Name: "發票（甲）.pdf"},
+		{ID: by["2026/乙/發票.pdf"].ID, Drawer: "發票"},
+	})
+	if err != nil || r.Moved != 3 || r.Drawers != 1 || r.Stayed != 0 || r.Renamed != 1 || len(r.Failed) != 0 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	for n, want := range map[string]string{"發票/發票.pdf": "舊", "發票/發票（甲）.pdf": "甲", "發票/發票 2.pdf": "乙", "2025/舊/合約.pdf": "合約"} {
+		if body(t, filepath.Join(d, n)) != want {
+			t.Errorf("%s 的內容不對", n)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(d, "2026/甲")); err != nil || !fi.IsDir() {
+		t.Error("搬空的資料夾要留著")
+	}
+	seen := map[string]string{}
+	if r, err = m.UndoWatch(r.Batch, func(n, drawer string) { seen[n] = drawer }); err != nil || r.Moved != 3 || seen["發票.pdf"] != "發票" {
+		t.Fatalf("%+v %v %v", r, err, seen)
+	}
+	for n, want := range files {
+		if body(t, filepath.Join(d, n)) != want {
+			t.Errorf("%s 沒有復原", n)
+		}
+	}
+	gone(t, filepath.Join(d, "發票"))
+}
+
+// 保留的那份也在同一批裡搬走時，重複的那份要先搬，不然會以為正本不見了。
+func Test正本和複本一起搬(t *testing.T) {
+	d, m, p, by := gathered(t, map[string]string{"甲/a.pdf": "一樣", "乙/a 副本.pdf": "一樣"}, "甲", "乙")
+	for _, it := range p.Items {
+		it.Drawer = "發票"
+	}
+	if err := p.Settle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r, err := m.Apply(p, []Move{{ID: by["甲/a.pdf"].ID, Drawer: "發票"}, {ID: by["乙/a 副本.pdf"].ID, Drawer: plan.Hold}})
+	if err != nil || r.Moved != 2 || len(r.Failed) != 0 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	body(t, filepath.Join(d, "發票/a.pdf"))
+	body(t, filepath.Join(d, plan.Hold, "a 副本.pdf"))
+	if r, err = m.Undo(r.Batch); err != nil || r.Moved != 2 || len(r.Failed) != 0 {
+		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+func Test本來就在抽屜裡的不會被改成編號(t *testing.T) {
+	d, m, p, by := gathered(t, map[string]string{"發票/a.pdf": "A", "甲/b.pdf": "B"}, "發票", "甲")
+	r, err := m.Apply(p, []Move{{ID: by["發票/a.pdf"].ID, Drawer: "發票"}, {ID: by["甲/b.pdf"].ID, Drawer: "發票"}})
+	if err != nil || r.Moved != 1 || len(r.Failed) != 1 || !strings.Contains(r.Failed[0].Reason, "已經在") {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if body(t, filepath.Join(d, "發票/a.pdf")) != "A" || body(t, filepath.Join(d, "發票/b.pdf")) != "B" {
+		t.Error("檔案不對")
+	}
+}
+
+func Test子資料夾裡的檔案只改名(t *testing.T) {
+	d, m, p, by := gathered(t, map[string]string{"甲/a.pdf": "A"}, "甲")
+	var drawers []string
+	watch := func(_, drawer string) { drawers = append(drawers, drawer) }
+	r, err := m.ApplyWatch(p, []Move{{ID: by["甲/a.pdf"].ID, Name: "新名字.pdf"}}, watch)
+	if err != nil || r.Moved != 1 || r.Stayed != 1 || r.Drawers != 0 || body(t, filepath.Join(d, "甲/新名字.pdf")) != "A" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if _, err := m.UndoWatch(r.Batch, watch); err != nil || body(t, filepath.Join(d, "甲/a.pdf")) != "A" {
+		t.Fatal(err)
+	}
+	if strings.Join(drawers, "|") != "|" {
+		t.Errorf("沒有換資料夾，畫面卻看到抽屜 %q", drawers)
+	}
+}

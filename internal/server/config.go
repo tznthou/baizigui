@@ -17,6 +17,7 @@ type Config struct {
 	Provider   string                `json:"provider"`
 	Profiles   map[string]ai.Profile `json:"profiles"`
 	Preference string                `json:"preference"`
+	Want       string                `json:"want,omitempty"`      // 上次跨資料夾彙整時想收的東西
 	Peek       bool                  `json:"peek"`                // 上次有沒有請 AI 看內容
 	PeekModel  string                `json:"peekModel,omitempty"` // 看內容用的本機型號
 	PeekTo     string                `json:"peekTo,omitempty"`    // 使用者同意把內容傳給哪個服務；空字串表示只給本機

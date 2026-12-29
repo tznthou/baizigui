@@ -124,9 +124,18 @@ func Clean(ctx context.Context, root, home string, now time.Time, prog *Progress
 }
 
 func walkFiles(ctx context.Context, root, home string, fn func(rel string, fi os.FileInfo)) error {
+	return walk(ctx, root, home, nil, fn)
+}
+
+// walk 走訪 root 底下可以搬的檔案。拆開會壞的、看不到的資料夾不進去。
+// dir 不是 nil 時，每個子資料夾都會先問它：why 是不能進去的原因，空字串表示可以進去；回傳 fs.SkipDir 就不進去。
+func walk(ctx context.Context, root, home string, dir func(rel, why string) error, fn func(rel string, fi os.FileInfo)) error {
 	rfi, err := os.Stat(root)
 	if err != nil {
 		return err
+	}
+	if dir == nil {
+		dir = func(string, string) error { return nil }
 	}
 	dev := fsx.Usage(root, rfi).Dev
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -135,6 +144,9 @@ func walkFiles(ctx context.Context, root, home string, fn func(rel string, fi os
 		}
 		if err != nil {
 			if d != nil && d.IsDir() {
+				if path != root {
+					_ = dir(relTo(root, path), "讀不到這個資料夾")
+				}
 				return fs.SkipDir
 			}
 			return nil
@@ -143,21 +155,14 @@ func walkFiles(ctx context.Context, root, home string, fn func(rel string, fi os
 			if path == root {
 				return nil
 			}
-			name := d.Name()
-			if hidden(name) || !utf8.ValidString(name) || kind.IsPackage(name) || name == "node_modules" ||
-				(name == Hold && filepath.Dir(path) == root) {
-				return fs.SkipDir
+			why, skip := closed(root, path, home, d, dev)
+			if !skip {
+				return dir(relTo(root, path), "")
 			}
-			if guard.IsAppData(path, home) {
-				return fs.SkipDir
+			if why != "" {
+				_ = dir(relTo(root, path), why)
 			}
-			if fi, err := d.Info(); err != nil || fsx.Hidden(fi) || fsx.Usage(path, fi).Dev != dev {
-				return fs.SkipDir
-			}
-			if guard.IsProject(path) || guard.IsProgram(path) {
-				return fs.SkipDir
-			}
-			return nil
+			return fs.SkipDir
 		}
 		// 名稱不是 UTF-8 的檔案寫不進復原紀錄，搬了就回不來，所以不列入。
 		if !utf8.ValidString(d.Name()) || hidden(d.Name()) || kind.Partial(d.Name()) || kind.Shortcut(d.Name()) {
@@ -170,6 +175,32 @@ func walkFiles(ctx context.Context, root, home string, fn func(rel string, fi os
 		fn(relTo(root, path), fi)
 		return nil
 	})
+}
+
+// closed 判斷資料夾能不能進去拿檔案。why 是空字串時，表示本來就不必跟使用者提。
+func closed(root, path, home string, d fs.DirEntry, dev uint64) (why string, skip bool) {
+	name := d.Name()
+	if hidden(name) || !utf8.ValidString(name) || kind.IsPackage(name) || name == "node_modules" ||
+		(name == Hold && filepath.Dir(path) == root) {
+		return "", true
+	}
+	if guard.IsAppData(path, home) {
+		return "App 存放資料的地方，拆開會壞", true
+	}
+	fi, err := d.Info()
+	if err != nil || fsx.Hidden(fi) {
+		return "", true
+	}
+	if fsx.Usage(path, fi).Dev != dev {
+		return "在另一顆磁碟上", true
+	}
+	if guard.IsProject(path) {
+		return "程式專案，拆開會壞", true
+	}
+	if guard.IsProgram(path) {
+		return "程式的檔案，拆開會壞", true
+	}
+	return "", false
 }
 
 var statOf = fsx.StatOf // 測試用來模擬問不到檔案編號的磁碟

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,17 +20,18 @@ import (
 
 type fake struct {
 	asks    []ask
+	rules   []string
 	answers []string
 	err     error
 }
 
-func (f *fake) Complete(_ context.Context, _, user string, _ map[string]any, _ ...Image) (string, Usage, error) {
+func (f *fake) Complete(_ context.Context, rules, user string, _ map[string]any, _ ...Image) (string, Usage, error) {
 	var q ask
 	if err := json.Unmarshal([]byte(user), &q); err != nil {
 		return "", Usage{}, err
 	}
 	i := len(f.asks)
-	f.asks = append(f.asks, q)
+	f.asks, f.rules = append(f.asks, q), append(f.rules, rules)
 	if i >= len(f.answers) {
 		return "", Usage{}, f.err
 	}
@@ -339,5 +341,35 @@ func TestDeepSeek(t *testing.T) {
 	}
 	if DefaultBase[DeepSeek] != "https://api.deepseek.com" {
 		t.Error(DefaultBase[DeepSeek])
+	}
+}
+
+func TestRefine跨資料夾彙整只挑要的(t *testing.T) {
+	p := items(3)
+	p.Kind = plan.KindGather
+	for i, d := range []string{"2026/甲公司", "2025", ""} {
+		p.Items[i].Rel = filepath.Join(filepath.FromSlash(d), p.Items[i].Name)
+		p.Items[i].Drawer = ""
+	}
+	f := &fake{answers: []string{`{"drawers":[{"name":"發票","why":"","ids":[1,2]}],"stay":[]}`}}
+	if _, err := Refine(context.Background(), f, p, "發票放一起", nil); err != nil {
+		t.Fatal(err)
+	}
+	q := f.asks[0]
+	if q.Want != "發票放一起" || q.Preference != "" || f.rules[0] != gatherSystem {
+		t.Errorf("要求內容不對：%+v", q)
+	}
+	if q.Files[0].Folder != "2026/甲公司" || q.Files[1].Folder != "2025" || q.Files[2].Folder != "" {
+		t.Errorf("資料夾不對：%+v", q.Files)
+	}
+	if p.Items[0].Drawer != "發票" || p.Items[1].Drawer != "發票" || p.Items[2].Drawer != "" {
+		t.Error("沒提到的要留在原地")
+	}
+	// 平常分抽屜不送資料夾
+	p = items(1)
+	p.Items[0].Rel = filepath.Join("秘密", "f1.txt")
+	f = &fake{answers: []string{`{"drawers":[],"stay":[1]}`}}
+	if _, err := Refine(context.Background(), f, p, "偏好", nil); err != nil || f.asks[0].Files[0].Folder != "" || f.asks[0].Want != "" || f.rules[0] != system {
+		t.Errorf("%+v %v", f.asks[0], err)
 	}
 }

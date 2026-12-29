@@ -25,7 +25,7 @@ import (
 	"baizigui/internal/server"
 )
 
-var version = "0.4.3"
+var version = "0.5.0"
 
 type runInfo struct {
 	Port  int    `json:"port"`
