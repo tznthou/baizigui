@@ -1,0 +1,320 @@
+package peek
+
+import (
+	"archive/zip"
+	"bytes"
+	"compress/zlib"
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"image/jpeg"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/text/encoding/traditionalchinese"
+
+	"baizigui/internal/plan"
+)
+
+var noShot = func(context.Context, string) ([]byte, string, error) { return nil, "", errors.New("沒有圖") }
+
+// see 把內容寫成檔案，走一遍真的讀取流程。
+func see(t *testing.T, name string, data []byte, vision bool, shot Shot) (Sample, error) {
+	t.Helper()
+	d := t.TempDir()
+	if err := os.WriteFile(filepath.Join(d, name), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := plan.Sort(context.Background(), d)
+	if err != nil || len(p.Items) != 1 {
+		t.Fatalf("%v %+v", err, p)
+	}
+	return Read(context.Background(), filepath.Join(d, name), p.Items[0], vision, shot)
+}
+
+func zipped(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for n, s := range files {
+		w, err := z.Create(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte(s))
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func Test讀得出各種文件的文字(t *testing.T) {
+	const say = "十一月電費繳費通知單，台灣電力公司"
+	big5, err := traditionalchinese.Big5.NewEncoder().Bytes([]byte(say))
+	if err != nil {
+		t.Fatal(err)
+	}
+	utf16 := []byte{0xFF, 0xFE}
+	for _, r := range say {
+		utf16 = append(utf16, byte(r), byte(r>>8))
+	}
+	for name, data := range map[string][]byte{
+		"a.txt":    []byte(say),
+		"bom.txt":  append([]byte("\xEF\xBB\xBF"), say...),
+		"big5.txt": big5,
+		"u16.csv":  utf16,
+		"怪檔案":      []byte(say),
+		"a.docx":   zipped(t, map[string]string{"word/document.xml": `<w:document xmlns:w="w"><w:p><w:r><w:t>十一月電費</w:t></w:r><w:r><w:t>繳費通知單，台灣電力公司</w:t></w:r></w:p><w:instrText>不要這個</w:instrText></w:document>`}),
+		"a.xlsx":   zipped(t, map[string]string{"xl/sharedStrings.xml": `<sst><si><t>` + say + `</t></si></sst>`}),
+		"a.odt":    zipped(t, map[string]string{"content.xml": `<office:text xmlns:office="o" xmlns:text="t"><text:p>` + say + `</text:p></office:text>`}),
+		"a.epub":   zipped(t, map[string]string{"OEBPS/content.opf": `<package xmlns:dc="d"><dc:title>` + say + `</dc:title><meta>不要這個</meta></package>`}),
+		"a.pdf":    pdf(t, true, say),
+		"舊.pdf":    pdf(t, false, say),
+	} {
+		s, err := see(t, name, data, true, noShot)
+		if err != nil || s.Text != say {
+			t.Errorf("%s：%q %v", name, s.Text, err)
+		}
+	}
+}
+
+func Test投影片照頁碼排(t *testing.T) {
+	m := map[string]string{"ppt/notesSlides/notesSlide1.xml": "<a:t>備忘稿不看</a:t>"}
+	for i := 1; i <= 11; i++ {
+		m[fmt.Sprintf("ppt/slides/slide%d.xml", i)] = fmt.Sprintf("<a:p><a:t>第%d頁內容</a:t></a:p>", i)
+	}
+	s, err := see(t, "a.pptx", zipped(t, m), false, noShot)
+	if err != nil || !strings.HasPrefix(s.Text, "第1頁內容\n第2頁內容\n第3頁") || !strings.HasSuffix(s.Text, "第11頁內容") {
+		t.Errorf("%q %v", s.Text, err)
+	}
+}
+
+func Test只拿開頭(t *testing.T) {
+	s, err := see(t, "a.txt", []byte(strings.Repeat("字", 100000)), false, noShot)
+	if err != nil || len([]rune(s.Text)) != maxRunes {
+		t.Errorf("%d %v", len([]rune(s.Text)), err)
+	}
+}
+
+func Test密碼和金鑰不看(t *testing.T) {
+	shot := func(context.Context, string) ([]byte, string, error) {
+		t.Error("不該畫出來")
+		return []byte("x"), "image/png", nil
+	}
+	for _, n := range []string{"server.pem", "我的密碼.txt", "Passwords.csv", "id_rsa", "config.json", "docker.YAML", "GitHub recovery codes.txt", "錢包助記詞.png", "api_key.txt"} {
+		if _, err := see(t, n, []byte("普通的內容普通的內容普通的內容"), true, shot); !errors.Is(err, ErrPrivate) {
+			t.Errorf("%s：%v", n, err)
+		}
+	}
+	long := strings.Repeat("前言", 100)
+	for _, body := range []string{"-----BEGIN OPENSSH PRIVATE KEY-----\nabc", long + "\nAKIAABCDEFGHIJKLMNOP 說明文字", "token=ghp_abcdefghijklmnopqrstuvwxyz0123456789"} {
+		for _, n := range []string{"筆記.txt", "a.key", "無副檔名"} {
+			if _, err := see(t, n, []byte(body), true, shot); !errors.Is(err, ErrPrivate) {
+				t.Errorf("%s %q：%v", n, body[:10], err)
+			}
+		}
+	}
+}
+
+func Test沒有文字才看畫面(t *testing.T) {
+	shot := func(context.Context, string) ([]byte, string, error) { return []byte("圖"), "image/png", nil }
+	var j bytes.Buffer
+	if err := jpeg.Encode(&j, image.NewGray(image.Rect(0, 0, 9, 9)), nil); err != nil {
+		t.Fatal(err)
+	}
+	pages := zipped(t, map[string]string{"preview.jpg": j.String()})
+	for _, c := range []struct {
+		name   string
+		data   []byte
+		vision bool
+		image  string
+	}{
+		{"a.jpg", []byte("x"), true, "圖"},
+		{"a.jpg", []byte("x"), false, ""},
+		{"掃描.pdf", pdf(t, true, ""), true, "圖"},
+		{"掃描.pdf", pdf(t, true, ""), false, ""},
+		{"a.doc", []byte("舊格式"), true, "圖"},
+		{"a.pages", pages, true, j.String()},
+		{"a.pages", pages, false, ""},
+		{"a.mp4", []byte("x"), true, ""},
+		{"a.zip", pages, true, ""},
+		{"亂碼.xyz", []byte{1, 2, 3, 0, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210}, true, ""},
+		{"短.go", []byte("package a"), true, ""},
+	} {
+		s, err := see(t, c.name, c.data, c.vision, shot)
+		if string(s.Image) != c.image || s.Text != "" || (c.image == "") != errors.Is(err, ErrNothing) {
+			t.Errorf("%s 看圖=%v：%d 位元組 %q %v", c.name, c.vision, len(s.Image), s.Text, err)
+		}
+	}
+}
+
+func Test提案後被換掉就不看(t *testing.T) {
+	d := t.TempDir()
+	path := filepath.Join(d, "a.txt")
+	_ = os.WriteFile(path, []byte("原本的內容原本的內容原本的內容"), 0o600)
+	p, err := plan.Sort(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(path, []byte("換過的內容換過的內容換過的內容換過"), 0o600)
+	if s, err := Read(context.Background(), path, p.Items[0], true, noShot); !errors.Is(err, ErrNothing) {
+		t.Errorf("%q %v", s.Text, err)
+	}
+}
+
+func Test看得出檔名沒意義(t *testing.T) {
+	for n, want := range map[string]bool{
+		"IMG_4210.png": true, "DSC00012 (1).jpg": true, "未命名.pdf": true, "20261103_120000.jpg": true, "螢幕截圖 2026-12-10 上午9.00.12.png": true,
+		"3f2a9c1be77d40aa.pdf": true, "scan0001.pdf": true, "下載 (3).pdf": true, "Screenshot 2026-12-01 at 9.41.00 AM.png": true,
+		"電費帳單 2026-11.pdf": false, "IMG 京都.png": false, "invoice_apple_1203.pdf": false, "讀書筆記.md": false, "newsletter.pdf": false, "decade.txt": false,
+	} {
+		if Vague(n) != want {
+			t.Errorf("%s 應該是 %v", n, want)
+		}
+	}
+}
+
+// pdf 做出一份最小的 PDF。packed 時照新版的寫法，把物件壓在一起、字型附對照表；否則照舊版寫法用 Big5。
+func pdf(t testing.TB, packed bool, say string) []byte {
+	t.Helper()
+	flate := func(s string) string {
+		var b bytes.Buffer
+		w := zlib.NewWriter(&b)
+		_, _ = w.Write([]byte(s))
+		_ = w.Close()
+		return b.String()
+	}
+	stream := func(n int, dict, s string) string {
+		s = flate(s)
+		return fmt.Sprintf("%d 0 obj\n<<%s/Filter/FlateDecode/Length %d>>\nstream\n%s\nendstream\nendobj\n", n, dict, len(s), s)
+	}
+	show := ""
+	font, cmap := "", ""
+	if packed {
+		var codes, table strings.Builder
+		for i, r := range []rune(say) {
+			fmt.Fprintf(&codes, "%04X", i+3)
+			fmt.Fprintf(&table, "<%04X> <%04X>\n", i+3, r)
+		}
+		cmap = "1 begincodespacerange <0000> <FFFF> endcodespacerange\n1 beginbfchar\n" + table.String() + "endbfchar"
+		font = "<</Type/Font/Subtype/Type0/Encoding/Identity-H/ToUnicode 6 0 R>>"
+		show = "[<" + codes.String() + ">] TJ"
+	} else {
+		b, err := traditionalchinese.Big5.NewEncoder().Bytes([]byte(say))
+		if err != nil {
+			t.Fatal(err)
+		}
+		font = "<</Type/Font/Subtype/Type0/Encoding/ETen-B5-H>>"
+		show = fmt.Sprintf("<%X> Tj", b)
+	}
+	objs := []string{"<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/Resources<</Font<</F1 4 0 R>>>>>>", "<</Type/Page/Parent 2 0 R/Contents 5 0 R>>", font}
+	out := "%PDF-1.7\n"
+	if packed {
+		head, body := "", ""
+		for i, o := range objs {
+			head += fmt.Sprintf("%d %d ", i+1, len(body))
+			body += o + "\n"
+		}
+		out += stream(9, fmt.Sprintf("/Type/ObjStm/N %d/First %d", len(objs), len(head)), head+body)
+	} else {
+		for i, o := range objs {
+			out += fmt.Sprintf("%d 0 obj\n%s\nendobj\n", i+1, o)
+		}
+	}
+	out += stream(5, "", "q 1 0 0 1 0 0 cm BT /F1 12 Tf 72 720 Td "+show+" ET Q")
+	out += stream(6, "", cmap)
+	return []byte(out + "trailer\n<</Root 1 0 R/Size 10>>\n%%EOF")
+}
+
+func TestPDF的各種寫法(t *testing.T) {
+	ctx := context.Background()
+	page := func(font, body string) []byte {
+		return fmt.Appendf(nil, "%%PDF-1.4\n1 0 obj<</Pages 2 0 R>>endobj 2 0 obj<</Kids[3 0 R]>>endobj 3 0 obj<</Resources<</Font<</F %s>>/XObject<</X 7 0 R>>>>/Contents[5 0 R]>>endobj\n"+
+			"7 0 obj<</Subtype/Form/Length 27>>stream\nBT /F 9 Tf (from form) Tj ET\nendstream endobj\n5 0 obj<</Length 8 0 R>>stream\n%s\nendstream endobj trailer<</Root 1 0 R>>", font, body)
+	}
+	plainFont := "<</Subtype/Type1>>"
+	for name, c := range map[string]struct{ font, body, want string }{
+		"跳脫字元":    {plainFont, `BT /F 9 Tf (a\(b\)\101 \(c) Tj ET`, "a(b)A (c"},
+		"位移當空白":   {plainFont, `BT /F 9 Tf [(Hel) -20 (lo) -300 (World)] TJ ET`, "Hello World"},
+		"換行":      {plainFont, `BT /F 9 Tf (one) Tj 0 -12 Td (two) Tj T* (three) Tj ET`, "one\ntwo\nthree"},
+		"同一行":     {plainFont, `BT /F 9 Tf 1 0 0 1 9 50 Tm (one) Tj 1 0 0 1 40 50 Tm (two) Tj ET`, "one two"},
+		"自訂編碼":    {"<</Subtype/Type1/Encoding<</Differences[1/H/i/space/fi]>>>>", "BT /F 9 Tf (\\001\\002\\003\\004) Tj ET", "Hi fi"},
+		"包在表單裡":   {plainFont, `/X Do`, "from form"},
+		"夾帶圖片":    {plainFont, "BI /W 1 ID \x01(((\x02 EI BT /F 9 Tf (after) Tj ET", "after"},
+		"字型沒有對照表": {"<</Subtype/Type0/Encoding/Identity-H>>", "BT /F 9 Tf <00030004> Tj ET", ""},
+	} {
+		if got := tidy(pdfText(ctx, page(c.font, c.body))); got != c.want {
+			t.Errorf("%s：%q，應該是 %q", name, got, c.want)
+		}
+	}
+	if got := pdfText(ctx, append(page(plainFont, "BT /F 9 Tf (secret) Tj ET"), "/Encrypt 9 0 R"...)); got != "" {
+		t.Errorf("加密的不該讀：%q", got)
+	}
+}
+
+func Test對照表的範圍寫法(t *testing.T) {
+	f := &pdfFont{wide: 2, codes: map[uint32]string{}}
+	f.cmap([]byte("begincodespacerange <00> <FF> endcodespacerange 2 beginbfrange <10> <12> <0041> <20> <21> [<96FB> <8CBB>] endbfrange"))
+	if got := f.decode([]byte{0x10, 0x12, 0x20, 0x21, 0x99}); got != "AC電費\uFFFD" {
+		t.Errorf("%q", got)
+	}
+}
+
+func Test惡意檔案有上限(t *testing.T) {
+	loop := "1 0 obj<</Pages 2 0 R>>endobj 2 0 obj<</Kids[2 0 R 3 0 R]>>endobj 3 0 obj<</Kids[2 0 R]/Contents 3 0 R>>endobj trailer<</Root 1 0 R>>"
+	var bomb bytes.Buffer
+	z := zlib.NewWriter(&bomb)
+	_, _ = z.Write(make([]byte, 12<<20))
+	_ = z.Close()
+	many := "trailer<</Root 1 0 R>>1 0 obj<</Pages 2 0 R>>endobj 2 0 obj<</Kids["
+	for i := 10; i < 20; i++ {
+		many += fmt.Sprintf("%d 0 R ", i)
+	}
+	many += "]>>endobj "
+	for i := 10; i < 20; i++ {
+		many += fmt.Sprintf("%d 0 obj<</Type/ObjStm/N 1/First 4/Filter/FlateDecode/Length %d>>stream\n%s\nendstream endobj ", i, bomb.Len(), bomb.String())
+	}
+	for name, b := range map[string]string{
+		"繞圈":   loop,
+		"壓縮炸彈": many,
+		"很深":   "trailer<</Root 1 0 R>>1 0 obj" + strings.Repeat("[", 1<<17),
+		"很深字典": "trailer<</Root 1 0 R>>1 0 obj" + strings.Repeat("<</a", 1<<15),
+	} {
+		t0 := time.Now()
+		pdfText(context.Background(), []byte(b))
+		if d := time.Since(t0); d > 20*time.Second { // 正常不到一秒，開競態檢查時會慢十幾倍
+			t.Errorf("%s 花了 %v", name, d)
+		}
+	}
+	d := &pdfDoc{ctx: context.Background(), data: []byte(many), at: map[int]int{}, inner: map[int][]byte{}, left: 10 << 20}
+	at := strings.Index(many, "10 0 obj") + len("10 0 obj")
+	if _, b := d.stream(at); len(b) != maxStream || d.left != 2<<20 {
+		t.Errorf("一段最多 %d：%d，剩 %d", maxStream, len(b), d.left)
+	}
+	if _, b := d.stream(at); len(b) != 2<<20 {
+		t.Errorf("總量用完就停：%d", len(b))
+	}
+	xml := "<a>" + strings.Repeat("<b>", 1<<16)
+	if _, err := see(t, "a.odt", zipped(t, map[string]string{"content.xml": xml}), false, noShot); !errors.Is(err, ErrNothing) {
+		t.Error(err)
+	}
+}
+
+func FuzzPDF(f *testing.F) {
+	f.Add(pdf(f, true, "電費"))
+	f.Add(pdf(f, false, "電費"))
+	f.Add([]byte("trailer<</Root 1 0 R>>1 0 obj<</Pages 1 0 R/Contents 1 0 R/Length 9>>stream\nBI ID EI (\\"))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		pdfText(ctx, b)
+		if ctx.Err() != nil {
+			t.Fatal("太久")
+		}
+	})
+}

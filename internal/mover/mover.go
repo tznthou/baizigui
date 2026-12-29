@@ -60,6 +60,8 @@ type Result struct {
 	Moved   int       `json:"moved"`
 	Bytes   int64     `json:"bytes"`
 	Drawers int       `json:"drawers"`
+	Renamed int       `json:"renamed"` // 照使用者採用的建議改了名的檔案數
+	Stayed  int       `json:"stayed"`  // 只改名、沒有換資料夾的檔案數
 	Failed  []Failure `json:"failed"`
 }
 
@@ -78,7 +80,8 @@ type Batch struct {
 // Move 是使用者確認過的一筆搬動。
 type Move struct {
 	ID     int    `json:"id"`
-	Drawer string `json:"drawer"`
+	Drawer string `json:"drawer"`         // 空字串表示留在原地，這時一定要有 Name
+	Name   string `json:"name,omitempty"` // 新檔名；空字串表示不改
 }
 
 type journal struct {
@@ -118,7 +121,8 @@ func (j *journal) intend(steps ...*step) error {
 type step struct {
 	n        int
 	it       *plan.Item
-	drawer   string // 抽屜的完整路徑
+	drawer   string // 抽屜的完整路徑；只改名的話就是原本的資料夾
+	name     string // 搬過去後的檔名
 	src, dst string
 	fi       os.FileInfo
 }
@@ -144,13 +148,13 @@ func (s *step) check(root string) error {
 
 // place 替檔案找一個沒人用的名字；taken 是這一輪已經預定、還沒搬進去的位置。
 func (s *step) place(taken map[string]bool) error {
-	ext := filepath.Ext(s.it.Name)
-	stem := strings.TrimSuffix(s.it.Name, ext)
+	ext := filepath.Ext(s.name)
+	stem := strings.TrimSuffix(s.name, ext)
 	if stem == "" {
-		stem, ext = s.it.Name, ""
+		stem, ext = s.name, ""
 	}
 	for i := 1; i < 10000; i++ {
-		name := s.it.Name
+		name := s.name
 		if i > 1 {
 			name = fmt.Sprintf("%s %d%s", stem, i, ext)
 		}
@@ -170,7 +174,7 @@ func (s *step) place(taken map[string]bool) error {
 	return errors.New("抽屜裡有太多同名檔案")
 }
 
-// Watch 在每個檔案真的搬好之後被呼叫，讓畫面知道它去了哪一格。
+// Watch 在每個檔案真的搬好之後被呼叫，讓畫面知道它去了哪一格。只改名的話 drawer 是空字串。
 type Watch func(name, drawer string)
 
 // Apply 依照使用者確認的內容搬檔案。
@@ -198,11 +202,28 @@ func (m *Mover) ApplyWatch(p *plan.Plan, moves []Move, watch Watch) (*Result, er
 			return nil, fmt.Errorf("「%s」被指定了兩次", it.Name)
 		}
 		seen[mv.ID] = true
-		d, err := plan.CleanDrawer(mv.Drawer)
-		if err != nil {
-			return nil, fmt.Errorf("「%s」：%w", mv.Drawer, err)
+		s := &step{n: len(steps) + 1, it: it, name: it.Name, src: filepath.Join(p.Root, it.Rel)}
+		if mv.Name != "" {
+			n, err := plan.CleanFile(mv.Name, it.Name)
+			if err != nil {
+				return nil, fmt.Errorf("「%s」：%w", mv.Name, err)
+			}
+			s.name = n
 		}
-		steps = append(steps, &step{n: len(steps) + 1, it: it, drawer: filepath.Join(p.Root, d), src: filepath.Join(p.Root, it.Rel)})
+		if mv.Drawer == "" && mv.Name != "" {
+			// 只差大小寫的話，不分大小寫的磁碟會以為新名字已經有人用，所以不當成改名。
+			if plan.Fold(s.name) == plan.Fold(it.Name) {
+				return nil, fmt.Errorf("「%s」沒有要改", it.Name)
+			}
+			s.drawer = filepath.Dir(s.src)
+		} else {
+			d, err := plan.CleanDrawer(mv.Drawer)
+			if err != nil {
+				return nil, fmt.Errorf("「%s」：%w", mv.Drawer, err)
+			}
+			s.drawer = filepath.Join(p.Root, d)
+		}
+		steps = append(steps, s)
 	}
 	if len(steps) == 0 {
 		return nil, errors.New("沒有要搬的檔案")
@@ -262,14 +283,30 @@ func (m *Mover) ApplyWatch(p *plan.Plan, moves []Move, watch Watch) (*Result, er
 				res.fail(s, err)
 				continue
 			}
-			used[plan.Fold(s.drawer)] = true
+			drawer := inside(p.Root, s.drawer)
+			if drawer != "" {
+				used[plan.Fold(s.drawer)] = true
+			} else {
+				res.Stayed++
+			}
+			if s.name != s.it.Name {
+				res.Renamed++
+			}
 			res.Moved++
 			res.Bytes += s.it.Alloc
-			watch(s.it.Name, filepath.Base(s.drawer))
+			watch(s.name, drawer)
 		}
 	}
 	res.Drawers = len(used)
 	return res, nil
+}
+
+// inside 是抽屜的名稱；檔案留在原本的資料夾時是空字串。
+func inside(root, dir string) string {
+	if dir == root {
+		return ""
+	}
+	return filepath.Base(dir)
 }
 
 // syncEvery 是一次寫進磁碟的筆數。每個檔案都等磁碟會很慢，分批等就不會。
@@ -515,7 +552,7 @@ func (m *Mover) UndoWatch(id string, watch Watch) (*Result, error) {
 		_ = j.write(line{Op: "back", To: o.try.To})
 		res.Moved++
 		res.Bytes += o.size
-		watch(filepath.Base(o.try.From), filepath.Base(filepath.Dir(o.try.To)))
+		watch(filepath.Base(o.try.From), inside(r.head.Root, filepath.Dir(o.try.To)))
 	}
 	for _, d := range r.mkdirs {
 		removeIfEmpty(d)

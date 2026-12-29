@@ -51,6 +51,7 @@
     <p id="busy-text"></p>
     <p id="flow-now" class="now" aria-hidden="true" hidden></p>
     <p id="busy-sub" class="muted"></p>
+    <button id="enough" class="btn" hidden>夠了，用看過的來分</button>
     <button id="cancel" class="btn">取消</button>
     <button id="skip" class="btn" hidden>略過動畫</button>
   </section>
@@ -79,7 +80,9 @@
           <div id="ai-more" hidden>
             <label for="pref">整理偏好（可留空）</label>
             <textarea id="pref" rows="3" maxlength="1000" placeholder="例如：發票照年份分，課程講義放一起"></textarea>
-            <p class="muted">會送出檔名、大小、日期和子資料夾名稱，不送檔案內容。</p>
+            <label class="check"><input type="checkbox" id="use-peek" aria-describedby="peek-who"><span>也看檔案內容，順便建議檔名</span></label>
+            <p id="peek-who" class="muted"></p>
+            <button type="button" id="peek-set" class="link" hidden>到設定選型號</button>
           </div>
           <button id="do-plan" class="btn main">看看怎麼分</button>
           <h3>騰出空間</h3>
@@ -93,7 +96,7 @@
   <section id="v-plan" class="view plan" hidden>
     <div class="planhead">
       <div><h2 id="plan-title"></h2><p id="plan-sub" class="muted"></p></div>
-      <button id="plan-back" class="btn">回空間圖</button>
+      <div class="row"><button id="take-all" class="btn" hidden></button><button id="plan-back" class="btn">回空間圖</button></div>
     </div>
     <p id="plan-note" class="note" hidden></p>
     <div class="planbody">
@@ -140,8 +143,21 @@
     <label for="s-model">型號</label>
     <div class="row"><input id="s-model" list="s-models" autocomplete="off" spellcheck="false"><button type="button" id="s-list" class="btn">列出型號</button></div>
     <datalist id="s-models"></datalist>
-    <p id="s-msg" class="muted" role="status"></p>
-    <div class="row end"><button type="button" id="s-test" class="btn">測試連線</button><button type="submit" class="btn main">儲存</button></div>
+    <fieldset>
+      <legend>看檔案內容時，給誰看</legend>
+      <label class="check"><input type="radio" name="s-peek" id="s-peek-here" value="here"><span>只給這台電腦上的 Ollama 看，內容不會傳出去</span></label>
+      <div id="s-peek-model-row">
+        <label for="s-peek-model">看內容用的型號</label>
+        <div class="row"><input id="s-peek-model" list="s-peek-models" autocomplete="off" spellcheck="false" placeholder="例如 qwen3-vl:4b"><button type="button" id="s-peek-test" class="btn">檢查型號</button></div>
+        <datalist id="s-peek-models"></datalist>
+        <p class="muted">型號要先在 Ollama 下載好。看得懂圖片的型號才能看照片和掃描檔。</p>
+      </div>
+      <label class="check"><input type="radio" name="s-peek" id="s-peek-out" value="out"><span id="s-peek-out-text"></span></label>
+    </fieldset>
+    <div class="foot">
+      <p id="s-msg" class="muted" role="status"></p>
+      <div class="row end"><button type="button" id="s-test" class="btn">測試連線</button><button type="submit" class="btn main">儲存</button></div>
+    </div>
   </form>
 </dialog>
 

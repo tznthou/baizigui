@@ -23,7 +23,7 @@ type fake struct {
 	err     error
 }
 
-func (f *fake) Complete(_ context.Context, _, user string, _ map[string]any) (string, Usage, error) {
+func (f *fake) Complete(_ context.Context, _, user string, _ map[string]any, _ ...Image) (string, Usage, error) {
 	var q ask
 	if err := json.Unmarshal([]byte(user), &q); err != nil {
 		return "", Usage{}, err

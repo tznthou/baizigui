@@ -54,7 +54,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .btn.main:hover { background: var(--lacquer-3); }
 .btn:disabled { opacity: .5; cursor: default; pointer-events: none; }
 
-input:not([type=checkbox]), select, textarea {
+input:not([type=checkbox], [type=radio]), select, textarea {
   width: 100%; padding: 8px 10px; border: 1px solid #6d8b90; border-radius: 3px; background: #fff;
 }
 textarea { resize: vertical; }
@@ -169,6 +169,10 @@ td button { border: 0; background: none; padding: 0; text-align: left; text-deco
 #ai-more { display: grid; gap: 6px; font-size: 15px; }
 .guard { border-left: 5px solid var(--brass-dark); background: var(--porcelain); padding: 12px 14px; margin-bottom: 14px; }
 
+.link { border: 0; background: none; padding: 2px 4px; color: #0b5561; text-decoration: underline; text-underline-offset: 3px; font-size: 15px; text-align: left; justify-self: start; white-space: nowrap; }
+.link:hover { text-decoration-thickness: 2px; }
+.warn { color: var(--alert); font-size: 14px; }
+
 /* 櫃子 */
 .plan { display: flex; flex-direction: column; padding: 16px 20px 0; gap: 12px; }
 .planhead { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
@@ -215,7 +219,12 @@ td button { border: 0; background: none; padding: 0; text-align: left; text-deco
 .pic.k-document, .pic.k-archive, .pic.k-code { color: #fff; }
 .pic img { width: 100%; height: 100%; object-fit: cover; }
 .file b { font-weight: 500; display: block; overflow-wrap: anywhere; line-height: 1.4; }
-.file .why { font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; line-height: 1.45; }
+.file .why { display: block; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; line-height: 1.45; }
+.file b.old { color: var(--ink-2); font-size: 14px; }
+/* 建議檔名：一張還沒貼上去的新籤 */
+.idea { display: flex; align-items: center; gap: 6px; margin: 3px 0; min-width: 0; }
+.slip { background: #fff; border: 1px solid var(--brass-dark); border-left-width: 4px; padding: 1px 8px; font: 700 15px/1.5 var(--serif); overflow-wrap: anywhere; min-width: 0; }
+.file input.newname { width: 100%; height: auto; min-width: 0; padding: 3px 8px; font: 700 15px/1.5 var(--serif); border: 1px solid var(--brass-dark); border-left-width: 4px; }
 .file .size { font-size: 14px; white-space: nowrap; }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0 -20px; padding: 12px 20px; background: var(--porcelain); border-top: 1px solid var(--line); }
 
@@ -235,7 +244,13 @@ dialog::backdrop { background: rgb(8 32 38 / .6); }
 #set { display: grid; gap: 7px; }
 #set > label:not(.check), #s-base-row label { margin-top: 8px; font-weight: 500; }
 #s-msg { min-height: 1.6em; }
+/* 設定比視窗高時，結果和按鈕一直看得到 */
+#set .foot { position: sticky; bottom: -24px; margin: 6px -24px -24px; padding: 8px 24px 20px; background: var(--porcelain); border-top: 1px solid var(--line); display: grid; gap: 4px; }
 #s-msg.bad { color: var(--alert); }
+#set fieldset { border: 0; border-top: 1px solid var(--line); margin: 10px 0 0; padding: 12px 0 0; display: grid; gap: 7px; }
+#set legend { float: left; padding: 0; font-weight: 500; }
+#set legend + * { clear: both; }
+#s-peek-model-row { display: grid; gap: 7px; padding-left: 27px; }
 .his { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
 .his p { overflow-wrap: anywhere; }
 

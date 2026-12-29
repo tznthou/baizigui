@@ -39,7 +39,9 @@ type Item struct {
 	Kind    string    `json:"kind"`
 	Drawer  string    `json:"drawer"` // 空字串表示留在原地
 	Reason  string    `json:"reason"`
-	Source  string    `json:"source"` // rule 或 ai
+	Source  string    `json:"source"`            // rule 或 ai
+	About   string    `json:"about,omitempty"`   // AI 看過內容後的一句話
+	Suggest string    `json:"suggest,omitempty"` // AI 建議的新檔名，含副檔名；使用者採用才會改
 	Group   int       `json:"group,omitempty"`
 	KeepRel string    `json:"keep,omitempty"` // 重複檔案中保留的那一份
 
@@ -217,35 +219,62 @@ func MatchFolder(name string, folders []string) string {
 
 // CleanDrawer 檢查並整理抽屜名稱。抽屜只能是一層資料夾，不能藉機跳到別處。
 func CleanDrawer(name string) (string, error) {
-	if !utf8.ValidString(name) {
-		return "", errors.New("抽屜名稱含有無法辨識的字元")
-	}
-	name = strings.TrimSpace(norm.NFC.String(name))
-	if name == "" {
-		return "", errors.New("抽屜要有名稱")
-	}
-	if strings.HasPrefix(name, ".") {
-		return "", errors.New("抽屜名稱不能用句點開頭，否則會變成隱藏資料夾")
-	}
-	if strings.HasPrefix(name, "~") {
-		return "", errors.New("抽屜名稱不能用 ~ 開頭，在終端機裡會被當成家目錄")
-	}
-	if strings.ContainsAny(name, "/\\:") {
-		return "", errors.New("抽屜名稱不能有斜線、反斜線或冒號")
-	}
-	for _, r := range name {
-		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == 0x200B || r == 0xFEFF {
-			return "", errors.New("抽屜名稱含有看不見的控制字元")
-		}
-	}
-	if runtime.GOOS == "windows" && !windowsName(name) {
-		return "", errors.New(`Windows 不准這個名稱：不能有 < > " | ? *，結尾不能是句點，也不能是 CON、NUL 這類保留名稱`)
+	name, err := cleanName(name, "抽屜")
+	if err != nil {
+		return "", err
 	}
 	if len(name) > 120 {
 		return "", errors.New("抽屜名稱太長了")
 	}
 	if kind.IsPackage(name) {
 		return "", errors.New("抽屜名稱的結尾會讓 macOS 把它當成 App 或套件")
+	}
+	return name, nil
+}
+
+// CleanFile 檢查新檔名。副檔名一定要跟原本的一樣，改名才不會讓檔案打不開或變成別的東西。
+func CleanFile(name, old string) (string, error) {
+	name, err := cleanName(name, "檔案")
+	if err != nil {
+		return "", err
+	}
+	if len(name) > 240 { // 檔案系統多半最多 255，留一點給撞名時的編號
+		return "", errors.New("檔案名稱太長了")
+	}
+	ext := filepath.Ext(old)
+	if filepath.Ext(name) != ext {
+		return "", errors.New("改名不能改副檔名")
+	}
+	if strings.TrimSpace(strings.TrimSuffix(name, ext)) == "" {
+		return "", errors.New("檔案要有名稱")
+	}
+	return name, nil
+}
+
+func cleanName(name, what string) (string, error) {
+	if !utf8.ValidString(name) {
+		return "", errors.New(what + "名稱含有無法辨識的字元")
+	}
+	name = strings.TrimSpace(norm.NFC.String(name))
+	if name == "" {
+		return "", errors.New(what + "要有名稱")
+	}
+	if strings.HasPrefix(name, ".") {
+		return "", errors.New(what + "名稱不能用句點開頭，否則會被隱藏起來")
+	}
+	if strings.HasPrefix(name, "~") {
+		return "", errors.New(what + "名稱不能用 ~ 開頭，在終端機裡會被當成家目錄")
+	}
+	if strings.ContainsAny(name, "/\\:") {
+		return "", errors.New(what + "名稱不能有斜線、反斜線或冒號")
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == 0x200B || r == 0xFEFF {
+			return "", errors.New(what + "名稱含有看不見的控制字元")
+		}
+	}
+	if runtime.GOOS == "windows" && !windowsName(name) {
+		return "", errors.New(`Windows 不准這個名稱：不能有 < > " | ? *，結尾不能是句點，也不能是 CON、NUL 這類保留名稱`)
 	}
 	return name, nil
 }

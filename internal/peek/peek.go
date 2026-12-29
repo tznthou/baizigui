@@ -1,0 +1,144 @@
+// Package peek 讀出檔案內容的一小部分，讓模型看得出它是什麼。
+// 只讀不寫，也不把讀到的東西存下來。能不能交給模型、交給哪一個，由 server 決定。
+package peek
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"baizigui/internal/fsx"
+	"baizigui/internal/kind"
+	"baizigui/internal/plan"
+)
+
+const (
+	maxRunes = 1500             // 一個檔案最多給模型看多少字；開頭通常就夠判斷，也塞得進本機模型的上下文
+	enough   = 12               // 少於這個字數就當作沒有文字，改看畫面
+	maxPDF   = 32 << 20         // 再大的 PDF 要整份放進記憶體，不划算
+	Side     = 640              // 給模型看的圖，長邊幾個像素
+	patience = 10 * time.Second // 一個檔案最多花多久讀文字，免得卡在刻意做壞的檔案上
+)
+
+// Sample 是給模型看的內容。Text 和 Image 只會有一個。
+type Sample struct {
+	Text  string
+	Image []byte
+	Mime  string
+}
+
+// Shot 把檔案畫成一張圖。
+type Shot func(ctx context.Context, path string) (img []byte, mime string, err error)
+
+var (
+	// ErrPrivate 表示檔案看起來放著密碼或金鑰，刻意不看。
+	ErrPrivate = errors.New("看起來是密碼、金鑰或設定檔，不看內容")
+	// ErrNothing 表示這種檔案沒有可以給模型看的內容。
+	ErrNothing = errors.New("這種檔案看不了內容")
+)
+
+var (
+	privateExt  = regexp.MustCompile(`(?i)\.(pem|p12|pfx|ppk|kdbx?|jks|keystore|cer|crt|csr|asc|gpg|ovpn|env|agilekeychain|1pux|opvault|json|ya?ml|toml|plist|xml|ini|conf|cfg)$`)
+	privateName = regexp.MustCompile(`(?i)(密碼|金鑰|私鑰|助記詞|恢復碼|復原碼|備用碼|password|passwd|credential|secret|token|api.?key|private.?key|recovery.?(code|key)|seed.?phrase|backup.?code|^id_(rsa|dsa|ecdsa|ed25519))`)
+	privateBody = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY|\b(sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|xox[abprs]-[A-Za-z0-9-]{10,})`)
+)
+
+// Private 判斷檔名看起來是不是放著密碼或金鑰。設定檔常夾帶金鑰，也算在內。
+func Private(name string) bool {
+	return privateExt.MatchString(name) || privateName.MatchString(name)
+}
+
+var vague = regexp.MustCompile(`(?i)^(img|dsc|dscf|dscn|pxl|mvimg|vid|gopr|image|photo|picture|scan|scanned|untitled|unnamed|unknown|download|document|doc|file|new|screen ?shot|line_album|messenger|received|未命名|未知|掃描|下載|文件|新文件|新增|圖片|照片|相片|影像|螢幕截圖|螢幕快照|截圖|檔案)?([ _.,()-]|\d|copy|副本|拷貝|上午|下午|am|pm|at|年|月|日)*$|^[0-9a-f-]{12,}$`)
+
+// Vague 判斷檔名是不是看不出內容，例如 IMG_4210。這種檔案最需要看內容，所以排前面。
+func Vague(name string) bool {
+	return vague.MatchString(strings.TrimSuffix(name, filepath.Ext(name)))
+}
+
+// Read 讀出檔案的一小部分。vision 是 false 時只看文字。
+func Read(ctx context.Context, path string, it *plan.Item, vision bool, shot Shot) (Sample, error) {
+	if Private(it.Name) {
+		return Sample{}, ErrPrivate
+	}
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return Sample{}, err
+	}
+	// 只存在雲端的檔案一讀就會下載，反而吃掉空間。
+	if !it.Same(path, fi) || fsx.Dataless(fi) {
+		return Sample{}, ErrNothing
+	}
+	draw := func() (Sample, error) {
+		if !vision {
+			return Sample{}, ErrNothing
+		}
+		img, mime, err := shot(ctx, path)
+		if ctx.Err() != nil {
+			return Sample{}, ctx.Err()
+		}
+		if err != nil || len(img) == 0 {
+			return Sample{}, ErrNothing
+		}
+		return Sample{Image: img, Mime: mime}, nil
+	}
+	ext := strings.ToLower(filepath.Ext(it.Name))
+	k := kind.Of(it.Name)
+	if k == kind.Image {
+		return draw()
+	}
+	if k == kind.Media || k == kind.Archive {
+		return Sample{}, ErrNothing
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return Sample{}, err
+	}
+	defer f.Close()
+	if fi, err = f.Stat(); err != nil || !it.Same(path, fi) { // 檢查完到打開之間可能被換掉
+		return Sample{}, ErrNothing
+	}
+	head := make([]byte, 4096)
+	n, _ := f.ReadAt(head, 0)
+	if privateBody.Match(head[:n]) {
+		return Sample{}, ErrPrivate
+	}
+	short, stop := context.WithTimeout(ctx, patience)
+	defer stop()
+	text := ""
+	switch ext {
+	case ".docx", ".pptx", ".xlsx", ".xlsm", ".odt", ".ods", ".odp", ".epub":
+		text = office(short, f, fi.Size(), ext)
+	case ".pages", ".numbers", ".key":
+		if img := preview(f, fi.Size()); img != nil && vision {
+			return Sample{Image: img, Mime: "image/jpeg"}, nil
+		}
+	case ".pdf":
+		if fi.Size() <= maxPDF {
+			if b, err := io.ReadAll(io.LimitReader(f, maxPDF)); err == nil {
+				text = pdfText(short, b)
+			}
+		}
+	case ".doc", ".xls", ".ppt", ".rtf", ".mobi", ".azw3":
+	default:
+		text = plain(f, k == kind.Other)
+	}
+	if ctx.Err() != nil {
+		return Sample{}, ctx.Err()
+	}
+	text = tidy(text)
+	if privateBody.MatchString(text) {
+		return Sample{}, ErrPrivate
+	}
+	if len([]rune(text)) >= enough {
+		return Sample{Text: text}, nil
+	}
+	if k != kind.Document {
+		return Sample{}, ErrNothing
+	}
+	return draw() // 掃描的 PDF、舊格式的文件沒有文字，只能看畫面
+}
