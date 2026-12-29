@@ -57,16 +57,6 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: go test ./...
-      - name: 和舊版比速度
-        if: inputs.bench != ''
-        env: { OLD: "${{ inputs.bench }}" }
-        run: |
-          T="$(cygpath -m "$RUNNER_TEMP")"
-          git fetch -q --depth 1 origin tag "$OLD" && git worktree add -q "$T/old" "$OLD"
-          (cd "$T/old" && go build -trimpath -ldflags "-s -w" -o "$T/app-old.exe" .)
-          go build -trimpath -ldflags "-s -w" -o "$T/app-new.exe" .
-          python build/bench.py "$T/app-old.exe" "$T/app-new.exe" "$(cygpath -m "$USERPROFILE")/bench" "C:/Program Files" "$RUNNER_TOOL_CACHE"
-          BAIZI_BENCH="$(cygpath -m "$USERPROFILE")/bench/home/Documents" go test -run xxx -bench . ./internal/scan
       # 打包和完整流程比較久，只有手動觸發和發布新版時才跑
       - if: needs.version.outputs.pack == 'true'
         run: build/package-windows.sh
@@ -95,6 +85,16 @@ jobs:
         with:
           name: baizigui-windows
           path: dist/baizigui-windows.zip
+      - name: 和舊版比速度
+        if: inputs.bench != ''
+        env: { OLD: "${{ inputs.bench }}" }
+        run: |
+          T="$(cygpath -m "$RUNNER_TEMP")"
+          git fetch -q --depth 1 origin tag "$OLD" && git worktree add -q "$T/old" "$OLD"
+          (cd "$T/old" && go build -trimpath -ldflags "-s -w" -o "$T/app-old.exe" .)
+          go build -trimpath -ldflags "-s -w" -o "$T/app-new.exe" .
+          python build/bench.py "$T/app-old.exe" "$T/app-new.exe" "$(cygpath -m "$USERPROFILE")/bench" "C:/Program Files" "$RUNNER_TOOL_CACHE"
+          BAIZI_BENCH="$(cygpath -m "$USERPROFILE")/bench/home/Documents" go test -run xxx -bench . ./internal/scan
   # macOS 的執行時間比較貴，只有手動觸發和發布新版時才跑
   mac:
     needs: version
@@ -108,16 +108,6 @@ jobs:
       - run: go test ./...
       - name: 掃描結果和逐一查詢的一樣
         run: BAIZI_CHECK=/usr:/System/Library/CoreServices:/opt/homebrew go test -count=1 -v -run 逐一查詢 ./internal/scan
-      - name: 和舊版比速度
-        if: inputs.bench != ''
-        env: { OLD: "${{ inputs.bench }}" }
-        run: |
-          git fetch -q --depth 1 origin tag "$OLD" && git worktree add -q "$RUNNER_TEMP/old" "$OLD"
-          (cd "$RUNNER_TEMP/old" && go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/app-old" .)
-          go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/app-new" .
-          python3 build/bench.py "$RUNNER_TEMP/app-old" "$RUNNER_TEMP/app-new" "$HOME/bench" /opt/homebrew /usr "$RUNNER_TOOL_CACHE"
-          BAIZI_BENCH="$HOME/bench/home/Documents" go test -run xxx -bench . ./internal/scan
-          rm -rf "$HOME/bench"
       - run: build/package.sh
       - run: build/smoke.sh
       - name: 用 Finder 的方式打開 App
@@ -149,6 +139,16 @@ jobs:
         with:
           name: baizigui-mac
           path: dist/baizigui-mac.zip
+      - name: 和舊版比速度
+        if: inputs.bench != ''
+        env: { OLD: "${{ inputs.bench }}" }
+        run: |
+          git fetch -q --depth 1 origin tag "$OLD" && git worktree add -q "$RUNNER_TEMP/old" "$OLD"
+          (cd "$RUNNER_TEMP/old" && go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/app-old" .)
+          go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/app-new" .
+          python3 build/bench.py "$RUNNER_TEMP/app-old" "$RUNNER_TEMP/app-new" "$HOME/bench" /opt/homebrew /usr "$RUNNER_TOOL_CACHE"
+          BAIZI_BENCH="$HOME/bench/home/Documents" go test -run xxx -bench . ./internal/scan
+          rm -rf "$HOME/bench"
   release:
     needs: [version, linux, windows, mac]
     if: needs.version.outputs.release == 'true'

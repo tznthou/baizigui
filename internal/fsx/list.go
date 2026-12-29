@@ -13,10 +13,16 @@ type Entry struct {
 	Stat
 }
 
+// List 逐一回報資料夾裡的項目，不含子資料夾的內容。dev 是這個資料夾所在的磁碟，
+// enter 說不要就不往下讀；each 說不要就停。
+func List(path string, enter func(dev uint64) bool, each func(*Entry) bool) error {
+	return list(path, enter, each)
+}
+
 const listBatch = 256
 
-// List 逐一回報資料夾裡的項目，不含子資料夾的內容。dev 是這個資料夾所在的磁碟，enter 說不要就不往下讀；each 說不要就停。
-func List(path string, enter func(dev uint64) bool, each func(*Entry) bool) error {
+// listAny 用標準函式庫讀，任何系統和檔案系統都能用。
+func listAny(path string, enter func(dev uint64) bool, each func(*Entry) bool) error {
 	f, err := openDir(path)
 	if err != nil {
 		return err
@@ -29,10 +35,10 @@ func List(path string, enter func(dev uint64) bool, each func(*Entry) bool) erro
 	if !enter(Usage(path, fi).Dev) {
 		return nil
 	}
-	return listDir(f, path, each)
+	return listSlow(f, path, each)
 }
 
-// listSlow 用標準函式庫讀，任何檔案系統都能用。Windows 列資料夾時就附上大小，不必再逐一查。
+// Windows 列資料夾時就附上大小，不必再逐一查。
 func listSlow(f *os.File, path string, each func(*Entry) bool) error {
 	var e Entry
 	for {

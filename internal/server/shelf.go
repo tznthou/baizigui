@@ -30,8 +30,8 @@ func (s *Server) remember(root string, t *scan.Dir) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.shots = slices.DeleteFunc(s.shots, func(x *shot) bool { return x.root == root })
-	s.shots = append(s.shots, &shot{root, t, cost, now, now})
-	slices.SortFunc(s.shots, func(a, b *shot) int { return b.used.Compare(a.used) })
+	s.shots = slices.Insert(s.shots, 0, &shot{root, t, cost, now, now}) // 時間一樣時，新的排前面
+	slices.SortStableFunc(s.shots, func(a, b *shot) int { return b.used.Compare(a.used) })
 	var sum int64
 	for i, x := range s.shots {
 		if i == 0 {

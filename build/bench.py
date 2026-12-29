@@ -80,31 +80,38 @@ def main():
     seed(home)
     places = [os.path.join(home, n) for n in ("Downloads", "Documents", "Pictures")] + [os.path.realpath(p) for p in real if os.path.isdir(p)]
     cold = forget()
-    res = {}
+    res, apps = {}, {}
     for name, exe in (("舊", old), ("新", new)):
-        a = App(exe, home, os.path.join(work, "data-" + ("old" if name == "舊" else "new")))
-        if cold:
-            for p in places:
-                forget()
-                res[name, p, "cold"] = a.first(p)[1]
-        for p in places:  # 暖機
+        apps[name] = a = App(exe, home, os.path.join(work, "data-" + ("old" if name == "舊" else "new")))
+        a.probe = places[0]
+        for p in places:  # 暖機，順便核對結果
             r = a.first(p)[0]
             res[name, p, "sum"] = (r["files"], r["size"])
-        for kind, fn in (("first", a.first), ("again", a.again)):
-            a.probe = places[0]
-            got = {p: [] for p in places}
-            for _ in range(ROUNDS):
-                for p in places:
-                    got[p].append(fn(p)[1])
+    if MAC:  # 剛建好的檔案，Spotlight 會忙著編索引，等它安靜下來
+        time.sleep(60)
+    # 新舊輪流量，機器忽快忽慢時才不會只影響其中一邊
+    def measure(kind, fn, rounds, before=lambda: None):
+        got = {}
+        for i in range(rounds):
             for p in places:
-                res[name, p, kind] = statistics.median(got[p])
+                for name in ("舊新", "新舊")[i % 2]:
+                    before()
+                    got.setdefault((name, p, kind), []).append(fn(apps[name], p))
+        res.update({k: statistics.median(v) for k, v in got.items()})
+    if cold:
+        measure("cold", lambda a, p: a.first(p)[1], 3, forget)
+    measure("first", lambda a, p: a.first(p)[1], ROUNDS)
+    for a in apps.values():
+        for p in places:
+            a.first(p)
+    measure("again", lambda a, p: a.again(p)[1], ROUNDS)
+    for name, a in apps.items():
         res[name, "mem"] = a.memory()
         try:
             a.call("quit", {})
         except OSError:
             pass
-        time.sleep(1)
-    print(f"{os.cpu_count()} 核心，每項取 {ROUNDS} 次的中位數（沒讀過的只量 1 次）")
+    print(f"{os.cpu_count()} 核心，每項取 {ROUNDS} 次的中位數（沒讀過的量 3 次）")
     for p in places:
         f, s = res["新", p, "sum"]
         same = "一致" if res["舊", p, "sum"] == (f, s) else f"不一致！舊版 {res['舊', p, 'sum']}"

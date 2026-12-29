@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -28,29 +27,46 @@ const (
 
 var bufs = sync.Pool{New: func() any { return new([bulkBuf]byte) }}
 
-func listDir(f *os.File, path string, each func(*Entry) bool) error {
+// 直接用檔案描述子，不經過 os.File：資料夾一多，省下的幾次系統呼叫很可觀。
+func list(path string, enter func(dev uint64) bool, each func(*Entry) bool) error {
+	fd, err := openRetry(path)
+	if err != nil {
+		return &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	defer syscall.Close(fd)
+	var st syscall.Stat_t
+	if err := syscall.Fstat(fd, &st); err != nil {
+		return err
+	}
+	if !enter(uint64(st.Dev)) {
+		return nil
+	}
 	buf := bufs.Get().(*[bulkBuf]byte)
 	defer bufs.Put(buf)
 	al := attrList{bitmapcount: unix.ATTR_BIT_MAP_COUNT, commonattr: wantCommon, fileattr: wantFile}
-	fd := f.Fd()
-	defer runtime.KeepAlive(f)
 	for first := true; ; {
-		n, _, errno := syscall.Syscall6(unix.SYS_GETATTRLISTBULK, fd, uintptr(unsafe.Pointer(&al)), uintptr(unsafe.Pointer(&buf[0])), bulkBuf, 0, 0)
+		n, _, errno := syscall.Syscall6(unix.SYS_GETATTRLISTBULK, uintptr(fd), uintptr(unsafe.Pointer(&al)), uintptr(unsafe.Pointer(&buf[0])), bulkBuf, 0, 0)
 		if errno == syscall.EINTR {
 			continue
 		}
 		if errno != 0 {
 			if first {
-				return listSlow(f, path, each) // 這個檔案系統不支援
+				return listAny(path, enter, each) // 這個檔案系統不支援
 			}
 			return errno
 		}
-		if n == 0 {
+		if n == 0 || !parseBulk(buf[:], int(n), path, each) {
 			return nil
 		}
 		first = false
-		if !parseBulk(buf[:], int(n), path, each) {
-			return nil
+	}
+}
+
+func openRetry(path string) (int, error) {
+	for {
+		fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+		if err != syscall.EINTR {
+			return fd, err
 		}
 	}
 }

@@ -2,7 +2,8 @@
 const pw=require('playwright');const chromium=pw[process.argv[4]||'chromium'];const fs=require('fs');const win=process.platform==='win32';
 const ok=(c,m)=>{console.log((c?'ok   ':'FAIL ')+m);if(!c)process.exitCode=1};
 const D=process.argv[3]+'/Downloads',out=process.argv[5]||'.';const ls=()=>{const r=[];const w=(d,p)=>{for(const e of fs.readdirSync(d,{withFileTypes:true}))e.isDirectory()?w(d+'/'+e.name,p+e.name+'/'):r.push(p+e.name)};w(D,'');return r.sort().join('\n')};
-(async()=>{const b=await chromium.launch(win?{channel:'msedge'}:{});const c=await b.newContext({viewport:{width:1360,height:820}});const p=await c.newPage();p.setDefaultTimeout(8000);
+let page;
+(async()=>{const b=await chromium.launch(win?{channel:'msedge'}:{});const c=await b.newContext({viewport:{width:1360,height:820}});const p=page=await c.newPage();p.setDefaultTimeout(8000);
 let dialogs=0;p.on('dialog',d=>{dialogs++;d.dismiss()});const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>!shooting&&/Content Security|Refused/.test(m.text())&&errs.push(m.text()));
 // Playwright 截圖時會插入自己的樣式，WebKit 會回報被 CSP 擋下；那不是 App 的錯，截圖期間不收集。
 let shooting=false;const shot=async f=>{shooting=true;await p.screenshot({path:out+f});await p.waitForTimeout(100);shooting=false};
@@ -68,4 +69,4 @@ await p.click('#done-undo');await p.waitForFunction(()=>document.querySelector('
 await p.fill('#path','~/沒有這個');await p.press('#path','Enter');await p.waitForSelector('#toast:not([hidden])');ok((await p.textContent('#toast-text')).includes('找不到'),'找不到資料夾有說明');
 await p.fill('#path',win?'~\\AppData':'~/Library');await p.press('#path','Enter');await p.waitForSelector('#guard:not([hidden])');ok(await p.locator('#actions').isHidden(),'系統資料夾只能看');
 ok(dialogs===0,'沒有彈出對話框');ok(errs.length===0,'沒有程式錯誤 '+errs.join('|'));
-await p.click('#quit');await p.waitForFunction(()=>document.body.textContent.includes('已經結束'));await b.close()})().catch(e=>{console.error('FAIL',e.message);process.exit(1)})
+await p.click('#quit');await p.waitForFunction(()=>document.body.textContent.includes('已經結束'));await b.close()})().catch(async e=>{console.error('FAIL',e.message);if(page)console.error('畫面上寫著：',await page.evaluate(()=>['s-msg','toast-text','busy-text'].map(i=>document.getElementById(i)?.textContent).join('｜')).catch(()=>'讀不到'));process.exit(1)})
