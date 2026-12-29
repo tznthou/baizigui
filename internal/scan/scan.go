@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"unsafe"
 
 	"baizigui/internal/fsx"
 	"baizigui/internal/kind"
@@ -210,18 +209,6 @@ func (w *walker) addFile(d *Dir, e *fsx.Entry) {
 	d.Top = slices.Insert(d.Top, i, File{strings.Clone(e.Name), size, k})
 }
 
-// Cost 粗估這份結果占多少記憶體。
-func (d *Dir) Cost() int64 {
-	n := int64(unsafe.Sizeof(*d)) + int64(len(d.Name)) + 8
-	for _, f := range d.Top {
-		n += int64(unsafe.Sizeof(f)) + int64(len(f.Name))
-	}
-	for _, c := range d.Dirs {
-		n += c.Cost()
-	}
-	return n
-}
-
 // Main 回傳占最多空間的種類。
 func (d *Dir) Main() kind.Kind {
 	best := kind.Other
@@ -232,29 +219,4 @@ func (d *Dir) Main() kind.Kind {
 		}
 	}
 	return best
-}
-
-// Find 依相對路徑找節點。回傳 nil 表示沒有這個節點，或它的細節已經省略。
-func (d *Dir) Find(rel string) *Dir {
-	cur := d
-	if rel == "." || rel == "" {
-		return cur
-	}
-	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
-		var next *Dir
-		for _, c := range cur.Dirs {
-			if c.Name == part {
-				next = c
-				break
-			}
-		}
-		if next == nil {
-			return nil
-		}
-		cur = next
-	}
-	if cur.Pruned {
-		return nil
-	}
-	return cur
 }

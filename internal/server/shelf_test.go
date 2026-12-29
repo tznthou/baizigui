@@ -75,24 +75,24 @@ func Test搬過檔案就不用舊結果(t *testing.T) {
 
 func Test記住的結果有上限(t *testing.T) {
 	s, _ := start(t)
-	big := &scan.Dir{Name: strings.Repeat("x", shelfBytes/3)}
+	big := (&scan.Dir{Name: strings.Repeat("x", shelfBytes/3)}).Pack()
 	for i := range 6 {
 		s.remember(fmt.Sprint("/", i), big)
 	}
 	if len(s.shots) != 3 || s.shots[0].root != "/5" {
 		t.Errorf("大的只能留兩份加目前這份：%d", len(s.shots))
 	}
-	huge := &scan.Dir{Name: strings.Repeat("x", shelfBytes*2)}
+	huge := (&scan.Dir{Name: strings.Repeat("x", shelfBytes*2)}).Pack()
 	s.remember("/huge", huge)
 	if s.shots[0].root != "/huge" {
 		t.Error("目前這份再大也要留著")
 	}
-	s.remember("/small", &scan.Dir{})
+	s.remember("/small", (&scan.Dir{}).Pack())
 	if len(s.shots) != 1 {
 		t.Errorf("換到別處後，太大的要放掉：%d", len(s.shots))
 	}
 	for i := range 40 {
-		s.remember(fmt.Sprint("/s", i), &scan.Dir{})
+		s.remember(fmt.Sprint("/s", i), (&scan.Dir{}).Pack())
 	}
 	if len(s.shots) != shelfCount {
 		t.Errorf("份數 %d", len(s.shots))
@@ -104,9 +104,9 @@ func Test最近看過的留著(t *testing.T) {
 	s, home := start(t)
 	at := func(i int) string { return filepath.Join(home, fmt.Sprint("r", i)) }
 	first := at(0)
-	s.remember(first, &scan.Dir{})
+	s.remember(first, (&scan.Dir{}).Pack())
 	for i := 1; i < 3*shelfCount; i++ {
-		s.remember(at(i), &scan.Dir{})
+		s.remember(at(i), (&scan.Dir{}).Pack())
 		for _, x := range s.shots { // 把時間往前推，不靠時鐘的精細度
 			x.used = x.used.Add(-time.Second)
 		}

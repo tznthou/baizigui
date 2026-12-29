@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"testing"
 	"time"
@@ -59,16 +60,16 @@ func TestRun(t *testing.T) {
 	if r.Dirs[0].Name != "sub" {
 		t.Errorf("子資料夾沒有由大到小：%s", r.Dirs[0].Name)
 	}
-	if a := r.Find("X.app"); a == nil || !a.Opaque || len(a.Dirs) != 0 {
+	if a := r.Pack().Find("X.app"); a == nil || !a.Opaque || len(a.Dirs) != 0 {
 		t.Error("套件不該展開")
 	}
-	if s := r.Find("sub"); s == nil || s.Pruned {
+	if s := r.Pack().Find("sub"); s == nil || s.Pruned {
 		t.Error("第一層應該保留細節")
 	}
-	if r.Find("sub/deep") != nil {
+	if r.Pack().Find("sub/deep") != nil {
 		t.Error("小而深的資料夾應該省略細節")
 	}
-	if r.Find("沒有") != nil {
+	if r.Pack().Find("沒有") != nil {
 		t.Error("不存在的應該是 nil")
 	}
 }
@@ -242,5 +243,76 @@ func Test一樣大的順序固定(t *testing.T) {
 		if want := fmt.Sprintf("f%02d", i); d.Top[i].Name != want {
 			t.Fatalf("第 %d 個檔案是 %s", i, d.Top[i].Name)
 		}
+	}
+}
+
+// 壓起來再一層一層解開，要和原本的一模一樣。
+func Test壓起來再解開(t *testing.T) {
+	root := t.TempDir()
+	for i := range 300 {
+		put(t, filepath.Join(root, fmt.Sprintf("大 %d/中 %d/小 %d", i%3, i%7, i%11), fmt.Sprintf("檔案 😀 %d.%s", i, []string{"jpg", "mp4", "pdf", "zip", "go", "x"}[i%6])), 200<<10+i)
+	}
+	put(t, filepath.Join(root, "很多/0"), 0)
+	for i := range topFiles + 5 {
+		put(t, filepath.Join(root, "很多", fmt.Sprint("f", i)), 1000*i)
+	}
+	put(t, filepath.Join(root, "X.app/Contents/bin"), 16<<10)
+	if err := os.MkdirAll(filepath.Join(root, "空的"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range append([]string{root}, filepath.SplitList(os.Getenv("BAIZI_CHECK"))...) {
+		d, err := Run(context.Background(), p, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pk, n := d.Pack(), 0
+		var check func(rel string, want *Dir)
+		check = func(rel string, want *Dir) {
+			n++
+			got := pk.Find(rel)
+			if want.Pruned {
+				if got != nil {
+					t.Fatalf("%s 省略過，不該找得到", rel)
+				}
+				return
+			}
+			flat := *want
+			flat.Dirs = nil
+			for _, c := range want.Dirs {
+				k := *c
+				k.Dirs, k.Top, k.Rest, k.RestN = nil, nil, 0, 0
+				flat.Dirs = append(flat.Dirs, &k)
+			}
+			if got == nil || !reflect.DeepEqual(clean(*got), clean(flat)) {
+				t.Fatalf("%s：%+v，應該是 %+v", rel, got, flat)
+			}
+			for _, c := range want.Dirs {
+				check(filepath.Join(rel, c.Name), c)
+			}
+		}
+		check(".", d)
+		if pk.Find("沒有") != nil || pk.Find("很多/f1") != nil || pk.Find("很多/沒有/更深") != nil {
+			t.Error("不存在的不該找得到")
+		}
+		t.Logf("%s：%d 個資料夾，%d KB", p, n, pk.Size()>>10)
+	}
+}
+
+// 空的和沒有，不必分。
+func clean(d Dir) Dir {
+	if len(d.Top) == 0 {
+		d.Top = nil
+	}
+	return d
+}
+
+func Test壓起來的旗標和長度(t *testing.T) {
+	p := (&Dir{Name: "根", Dirs: []*Dir{{Name: "鎖住", Denied: true}, {Name: "套件", Opaque: true}, {Name: "省略", Pruned: true}}}).Pack()
+	d := p.Find("")
+	if len(d.Dirs) != 3 || !d.Dirs[0].Denied || d.Dirs[0].Opaque || !d.Dirs[1].Opaque || !d.Dirs[2].Pruned || d.Dirs[2].Denied {
+		t.Errorf("%+v %+v %+v", d.Dirs[0], d.Dirs[1], d.Dirs[2])
+	}
+	if cap(p.b) != len(p.b) {
+		t.Errorf("多占了 %d", cap(p.b)-len(p.b))
 	}
 }

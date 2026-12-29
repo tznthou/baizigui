@@ -445,7 +445,7 @@ func (s *Server) scan(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, explain(err))
 		return
 	}
-	s.remember(root, t)
+	s.remember(root, t.Pack())
 	s.tidy()
 	reply(w, s.describe(root, t))
 }
