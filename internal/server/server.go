@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -60,6 +61,7 @@ type Server struct {
 	tree  *scan.Dir
 	plans map[string]*plan.Plan
 	codes map[string]time.Time
+	seen  map[seenKey]ai.Seen // 看過的內容，只放記憶體，不寫進磁碟；拿著 heavy 才能用
 
 	heavy   sync.Mutex // 掃描、提案、搬動一次只做一件
 	thumbs  chan struct{}
@@ -72,11 +74,15 @@ type Server struct {
 const patience = 2 * time.Second
 
 type progress struct {
-	phase string
-	read  func() (done, total int64)
-	flow  flow
-	job   string      // 畫面自己取的編號，兩個分頁才不會看到對方的進度
-	done  atomic.Bool // 做完了，留著讓畫面讀最後一次
+	phase       string
+	read        func() (done, total int64)
+	flow        flow
+	done, total atomic.Int64
+	reading     atomic.Bool // 正在看內容
+	now         atomic.Pointer[string]
+	stop        atomic.Pointer[context.CancelFunc] // 不用看完了
+	job         string                             // 畫面自己取的編號，兩個分頁才不會看到對方的進度
+	over        atomic.Bool                        // 做完了，留著讓畫面讀最後一次
 }
 
 // New 建立伺服器。
@@ -92,6 +98,7 @@ func New(opt Options) (*Server, error) {
 		cfg:    loadConfig(filepath.Join(opt.DataDir, "config.json")),
 		plans:  map[string]*plan.Plan{},
 		codes:  map[string]time.Time{},
+		seen:   map[seenKey]ai.Seen{},
 		thumbs: make(chan struct{}, 2),
 	}
 	s.last.Store(time.Now().UnixNano())
@@ -132,6 +139,8 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /api/settings", s.settings)
 	mux.HandleFunc("POST /api/models", s.models)
 	mux.HandleFunc("POST /api/test", s.testAI)
+	mux.HandleFunc("POST /api/enough", s.enough)
+	mux.HandleFunc("POST /api/eyes", s.testEyes)
 	mux.HandleFunc("POST /api/quit", s.quit)
 	s.mux = mux
 }
@@ -343,7 +352,8 @@ func (s *Server) publicConfig() map[string]any {
 		}
 		profiles[n] = map[string]any{"baseURL": base, "model": model, "hasKey": p.Key != ""}
 	}
-	return map[string]any{"useAI": s.cfg.UseAI, "still": s.cfg.Still, "provider": s.cfg.Provider, "preference": s.cfg.Preference, "profiles": profiles}
+	return map[string]any{"useAI": s.cfg.UseAI, "still": s.cfg.Still, "provider": s.cfg.Provider, "preference": s.cfg.Preference, "profiles": profiles,
+		"peek": s.cfg.Peek, "peekModel": s.cfg.PeekModel, "peekTo": s.cfg.PeekTo}
 }
 
 // begin 開始一件重工作。剛按取消時，上一件可能還在收尾，所以先等一下再說不行。
@@ -361,7 +371,7 @@ func (s *Server) begin(w http.ResponseWriter, r *http.Request, p *progress) bool
 
 func (s *Server) end() {
 	if p := s.prog.Load(); p != nil {
-		p.done.Store(true)
+		p.over.Store(true)
 	}
 	s.heavy.Unlock()
 }
@@ -372,11 +382,18 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]any{"phase": ""})
 		return
 	}
-	done := p.done.Load() // 先看做完了沒，再讀內容，才不會漏掉最後幾筆
+	done := p.over.Load() // 先看做完了沒，再讀內容，才不會漏掉最後幾筆
 	a, b := p.read()
 	after, _ := strconv.Atoi(r.URL.Query().Get("after"))
 	kinds, events := p.flow.since(after)
-	reply(w, map[string]any{"phase": p.phase, "a": a, "b": b, "kinds": kinds, "flow": events, "done": done})
+	phase, now := p.phase, ""
+	if p.reading.Load() {
+		phase = "read"
+		if n := p.now.Load(); n != nil {
+			now = *n
+		}
+	}
+	reply(w, map[string]any{"phase": phase, "a": a, "b": b, "now": now, "kinds": kinds, "flow": events, "done": done})
 	if done {
 		s.prog.CompareAndSwap(p, nil) // 最後一次也讀完了，放掉
 	}
@@ -543,6 +560,7 @@ func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Path       string
 		UseAI      bool
+		Peek       bool
 		Preference string
 	}
 	if !read(w, r, &in) {
@@ -552,8 +570,8 @@ func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var done, total atomic.Int64
-	pg := &progress{phase: "plan", read: func() (int64, int64) { return done.Load(), total.Load() }}
+	pg := &progress{phase: "plan"}
+	pg.read = func() (int64, int64) { return pg.done.Load(), pg.total.Load() }
 	if !s.begin(w, r, pg) {
 		return
 	}
@@ -572,19 +590,47 @@ func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 			pref = string(rs[:1000])
 		}
 		s.mu.Lock()
-		s.cfg.Preference = pref
+		s.cfg.Preference, s.cfg.Peek = pref, in.Peek
 		_ = saveConfig(filepath.Join(s.opt.DataDir, "config.json"), s.cfg)
-		name, prof := s.cfg.Provider, s.cfg.Profiles[s.cfg.Provider]
+		cfg := s.cfg
+		cfg.Profiles = maps.Clone(cfg.Profiles)
 		s.mu.Unlock()
-		pr, err := ai.New(name, prof)
+		var pr ai.Provider
 		var u ai.Usage
-		if err == nil {
-			u, err = ai.Refine(r.Context(), pr, p, pref, func(a, b int) {
-				done.Store(int64(a))
-				total.Store(int64(b))
+		if in.Peek {
+			// 看過內容的摘要會跟著問題送出，所以接下來分抽屜也交給同一個模型，不能換回別的服務。
+			eyes, vision, model, err := s.eyes(r.Context(), cfg)
+			if err == nil {
+				ctx, stop := context.WithCancel(r.Context())
+				pg.stop.Store(&stop)
+				pr = eyes
+				var notes []string
+				notes, u, err = s.look(ctx, pg, p, pr, vision, model)
+				p.Notes = append(p.Notes, notes...)
+				stop()
+				if errors.Is(err, context.Canceled) {
+					err = nil // 使用者說夠了；整個取消的話下面會處理
+				}
+			}
+			if err != nil {
+				out["peekError"] = explain(err)
+			}
+			pg.done.Store(0)
+			pg.total.Store(0)
+		}
+		if pr == nil {
+			pr, err = ai.New(cfg.Provider, cfg.Profiles[cfg.Provider])
+		}
+		if err == nil && r.Context().Err() == nil {
+			var more ai.Usage
+			more, err = ai.Refine(r.Context(), pr, p, pref, func(a, b int) {
+				pg.done.Store(int64(a))
+				pg.total.Store(int64(b))
 				pg.flow.addItems(p.Items[told:a])
 				told = a
 			})
+			u.In += more.In
+			u.Out += more.Out
 		}
 		if r.Context().Err() != nil {
 			fail(w, http.StatusBadRequest, "已取消")
@@ -767,6 +813,9 @@ type settingsIn struct {
 	Model    string
 	Key      string
 	ClearKey bool
+
+	PeekOut   bool // 把內容傳給上面選的服務
+	PeekModel string
 }
 
 // merged 套用輸入值。換了服務網址卻沒給新金鑰時，舊金鑰會作廢，不會被送到新的網址。
@@ -806,6 +855,10 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cfg.UseAI, s.cfg.Still, s.cfg.Provider = in.UseAI, in.Still, in.Provider
 	s.cfg.Profiles[in.Provider] = p
+	s.cfg.PeekModel, s.cfg.PeekTo = strings.TrimSpace(in.PeekModel), ""
+	if in.PeekOut {
+		s.cfg.PeekTo = in.Provider // 只算同意這一個；換服務要重新同意
+	}
 	if err := saveConfig(filepath.Join(s.opt.DataDir, "config.json"), s.cfg); err != nil {
 		fail(w, http.StatusInternalServerError, "設定存不起來："+err.Error())
 		return

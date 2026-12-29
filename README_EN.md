@@ -21,7 +21,7 @@ A *baizigui* (百子櫃, "cabinet of a hundred drawers") is the wall of small la
 
 It suggests, you decide. Drag files between drawers, rename a drawer, or drop one from the plan. Nothing on disk moves until you press the button, and a whole batch can be put back afterwards.
 
-Sorting works offline with built-in rules. Connect an AI and it can also read meaning from file names: these photos are from one trip, those slides belong to one course.
+Sorting works offline with built-in rules. Connect an AI and it can also read meaning from file names: these photos are from one trip, those slides belong to one course. When a name says nothing, like `IMG_4210`, you can let it look inside the file and suggest a better one.
 
 ## Features
 
@@ -29,9 +29,11 @@ Sorting works offline with built-in rules. Connect an AI and it can also read me
 |---------|--------------|
 | **Space map** | Bigger block, more disk used. Click a folder to go inside |
 | **Drawers** | Proposes subfolders for the loose files at the top level of a folder |
+| **Look inside** | Let the AI read images and documents before sorting. By default only a model on your own computer sees them |
+| **Better names** | Suggests a clearer file name after looking inside. Nothing is renamed until you accept, and you can edit the suggestion first |
 | **Watch it happen** | Files fly into their drawers, or back out, as the AI sorts, the app moves or you undo. Skip it, or turn it off in settings |
 | **Free up space** | Finds byte-identical duplicates and installers older than 30 days, and moves them to a 待清理 ("to clean up") folder |
-| **Undo** | Every move is logged, so any batch can go back where it came from |
+| **Undo** | Every move and rename is logged, so any batch can go back to its old place and old name |
 
 ![Space map of a Downloads folder: a video is the largest block, then installers and travel photos](docs/map.png)
 
@@ -43,7 +45,8 @@ Sorting works offline with built-in rules. Connect an AI and it can also read me
 - **Delete anything.** Duplicates only move to the clean-up folder. Emptying it is your call.
 - **Overwrite a file.** Name clashes get a number.
 - **Touch places that break when moved.** System folders, app internals, hidden folders and code projects are view-only.
-- **Send file contents or full paths to an AI.** It sends names, sizes, dates, subfolder names and any sorting preference you type in.
+- **Send file contents out on its own.** Normally an AI gets names, sizes, dates, subfolder names and any sorting preference you type in. If you turn on looking inside, contents go only to a model on your computer. Sending them to a cloud service is a choice you make in settings. Full paths are never sent.
+- **Read passwords or keys.** Files that look like passwords or keys, and config formats such as JSON and YAML, are not shown even to a local model. This relies on rules, so it can miss some.
 
 ## Install
 
@@ -87,7 +90,7 @@ Choose a service in settings and paste an API key. Without one, the built-in rul
 | **Anthropic** | Defaults to `claude-opus-5-6`; you can pick a cheaper model. This model requires 30-day data retention on the API side. If a safety classifier declines a request by mistake, the API hands it to another Claude model |
 | **OpenAI**, **Google Gemini** | Enter a key, then list the models and choose one |
 | **DeepSeek** | Defaults to `deepseek-flash`. File names go to DeepSeek, whose [privacy policy](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html) says data is stored in China |
-| **Ollama** | File names stay on your computer, though the model itself needs plenty of memory |
+| **Ollama** | File names stay on your computer unless you pick one of its cloud models, though the model itself needs plenty of memory |
 | **Custom** | Any OpenAI-compatible service, at a URL you provide |
 
 For Anthropic you can sign in instead:
@@ -103,6 +106,30 @@ Keys are stored unencrypted under your own account:
 | Mac | `~/Library/Application Support/Baizigui/config.json` |
 | Windows | `%LocalAppData%\Baizigui\config.json` |
 
+### Look inside before sorting
+
+1. Install [Ollama](https://ollama.com) and download a model that can see images, for example:
+
+   ```sh
+   ollama pull qwen3-vl:4b
+   ```
+
+2. In settings, under 看檔案內容時，給誰看 (who may see file contents), enter the model name and press 檢查型號 (check model).
+3. Tick 也看檔案內容，順便建議檔名 (also look inside and suggest names) before you sort.
+
+| Files | What the model sees |
+|-------|---------------------|
+| Text, Word, PowerPoint, Excel, OpenDocument, EPUB, PDF | The first 1,500 characters or so |
+| JPEG, PNG, GIF | A reduced image |
+| Pages, Numbers, Keynote | The preview saved inside the file |
+| HEIC, scanned PDFs, old Office formats | Mac only, through Quick Look |
+| Video, audio, archives, installers | Nothing. These are sorted by name |
+
+- Files with meaningless names go first, up to 300 per run. Tired of waiting? Press 夠了，用看過的來分 (enough, sort with what you have).
+- On a 4-core Linux machine without a GPU, a 2B model took about 35 seconds per image and 2 to 5 seconds per text file.
+- Very small models read well but sort poorly. With up to ten sample files, 2B either used one drawer for everything or one per file. 4B, tried with sample summaries only, grouped them more sensibly.
+- Ollama's cloud models also answer on a local address. The app detects them and refuses.
+
 ## Why It Stays Small
 
 Sorting 3,000 loose files, the app itself used 14 to 18 MB (measured on Linux, browser tab not included).
@@ -110,6 +137,7 @@ Sorting 3,000 loose files, the app itself used 14 to 18 MB (measured on Linux, b
 - It has no built-in browser. It borrows the one you already have open.
 - A scan keeps totals and the 40 largest files per level, not every file name.
 - Close the tab and the program quits 90 seconds later. Nothing lingers in the background.
+- When looking inside, it opens one file at a time and lets it go. Decoding a large photo briefly takes more. The local model needs several GB of its own, used by Ollama.
 
 ## Architecture
 
@@ -124,6 +152,7 @@ flowchart LR
         Server["server<br/>access token, progress"]
         Scan["scan<br/>measures space"]
         Plan["plan<br/>suggests drawers, finds duplicates"]
+        Peek["peek<br/>reads a file's opening or thumbnail"]
         Ask["ai<br/>asks the AI, checks answers"]
         Guard["guard<br/>blocks unsafe folders"]
         Mover["mover<br/>moves, logs, undoes"]
@@ -136,10 +165,12 @@ flowchart LR
     Server -- "which file went where" --> Flow
     Server --> Scan --> Disk
     Server --> Plan --> Disk
+    Server -- "only when you ask" --> Peek --> Disk
     Server --> Ask
     Server --> Guard
     Server --> Mover --> Disk
     Ask <-- "names, sizes, dates" --> AI
+    Ask <-- "file contents" --> Local["Ollama on your computer"]
 ```
 
 ## Tech Stack
@@ -161,11 +192,15 @@ This is a 0.x version. Here is what has actually been run, and what hasn't.
 | Windows: packaging, moving, undo, full walkthrough in Edge | Passed on GitHub's Windows Server machines |
 | Intel Macs, everyday Windows 10 and 11 PCs | Not tried yet |
 | Real OneDrive cloud files, Controlled folder access, the SmartScreen prompt | Not tried yet |
-| Real AI services | Not tried yet, only simulated ones |
+| Real local model (Ollama 0.40 with Qwen3-VL 2B) | Full flow ran on Linux: reading images and text, suggesting names, sorting. Reading was accurate, sorting was poor |
+| Qwen3-VL 4B (the suggested model) | Only its sorting was tried on Linux, with 10 sample summaries; it has not read any files yet |
+| Real cloud AI services | Not tried yet, only simulated ones |
+| Looking inside HEIC, scanned PDFs, Pages files, and PDFs made by various apps | Not tried with real files yet |
 
 ## Known Limits
 
-- Up to 3,000 loose files at a time.
+- Up to 3,000 loose files at a time, 300 of them looked inside.
+- Suggested names can be wrong. Check dates and people's names taken from images. Encrypted PDFs are not read.
 - The interface is in Traditional Chinese only.
 - The tab's own memory counts towards your browser.
 - Files made with Finder's Duplicate can share space on APFS, so deleting them may free less than shown.
@@ -205,6 +240,7 @@ baizigui/
 ├── internal/
 │   ├── scan/             # walks folders, measures space
 │   ├── plan/             # built-in rules, duplicate search
+│   ├── peek/             # Reads a small part of a file
 │   ├── ai/               # AI services
 │   ├── guard/            # which places are view-only
 │   ├── mover/            # moves, log, undo
@@ -223,6 +259,8 @@ baizigui/
 **Borrow the browser.** The usual move is to ship a whole browser engine inside the app. A tool for tidying files shouldn't outweigh the mess it tidies. The price is that it lives among your tabs and feels a little less like an app.
 
 **The AI proposes and never moves.** Its answer is only a list of which file goes in which drawer, and the mover checks every entry again before touching the disk. A bad answer gives you an ugly proposal, and you see it before anything moves.
+
+**Contents stay home by default.** Looking inside beats guessing from names, but a file can hold anything. So only a local model sees it, and the summaries it writes never go to a cloud service either: the sorting step stays local too. The price is speed, and one more program to install.
 
 **Animate only what happened.** Fake progress bars are easy, and people learn to ignore them. Here a card flies only after the server reports a real file. While the AI is thinking, the pile just sways.
 

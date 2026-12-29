@@ -2,8 +2,8 @@ package ai
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -35,12 +35,19 @@ func hasFallback(model string) bool {
 	return false
 }
 
-func (a *anthropicProvider) Complete(ctx context.Context, system, user string, schema map[string]any) (string, Usage, error) {
+func (a *anthropicProvider) Complete(ctx context.Context, system, user string, schema map[string]any, images ...Image) (string, Usage, error) {
+	blocks := []anthropic.BetaContentBlockParamUnion{}
+	for _, m := range images {
+		blocks = append(blocks, anthropic.NewBetaImageBlock(anthropic.BetaBase64ImageSourceParam{
+			Data: base64.StdEncoding.EncodeToString(m.Data), MediaType: anthropic.BetaBase64ImageSourceMediaType(m.Mime),
+		}))
+	}
+	blocks = append(blocks, anthropic.NewBetaTextBlock(user))
 	params := anthropic.BetaMessageNewParams{
 		Model:     a.model,
 		MaxTokens: 16000,
 		System:    []anthropic.BetaTextBlockParam{{Text: system}},
-		Messages:  []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(user))},
+		Messages:  []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(blocks...)},
 		OutputConfig: anthropic.BetaOutputConfigParam{
 			Format: anthropic.BetaJSONOutputFormatParam{Schema: schema},
 		},
@@ -105,20 +112,4 @@ func explainAnthropic(ctx context.Context, err error) error {
 		return errors.New("還沒有設定 Anthropic 的登入或 API 金鑰")
 	}
 	return errors.New("連不上 AI 服務，請檢查網路")
-}
-
-func statusError(code int) error {
-	switch {
-	case code == 401 || code == 403:
-		return errors.New("AI 服務不接受這組金鑰")
-	case code == 404:
-		return errors.New("AI 服務找不到這個型號或網址")
-	case code == 402:
-		return errors.New("AI 服務的額度用完了")
-	case code == 429:
-		return errors.New("AI 服務說用量太多，請稍後再試")
-	case code >= 500:
-		return errors.New("AI 服務暫時出問題，請稍後再試")
-	}
-	return fmt.Errorf("AI 服務不接受這個要求（代碼 %d），請確認型號是否支援", code)
 }

@@ -1,10 +1,18 @@
 """測試用的假 AI 服務，回覆固定的分類。"""
-import json,http.server,re
+import json,http.server,re,time
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(s,*a): pass
     def do_GET(s): s.out({"data":[{"id":"fake-1"},{"id":"fake-2"}]})
     def do_POST(s):
-        b=json.loads(s.rfile.read(int(s.headers['content-length'])));q=json.loads(b['messages'][1]['content'])
+        b=json.loads(s.rfile.read(int(s.headers['content-length'])))
+        if s.path=='/api/show': return s.out({"capabilities":["completion","vision"]} if ':cloud' not in b['model'] else {"remote_host":"https://ollama.com"})
+        c=b['messages'][1]['content'];q=json.loads(c if isinstance(c,str) else c[-1]['text'])
+        if '好找的檔名' in b['messages'][0]['content']:
+            time.sleep(.15);r=[]
+            for f in q['files']:
+                m=re.match(r'IMG_42(1\d)',f['name'])
+                r.append({"id":f['id'],"about":"金閣寺的池塘和倒影" if m else "看過內容："+f['name'][:12],"name":f"京都金閣寺 {m[1]}" if m else ""})
+            return s.out({"choices":[{"message":{"content":json.dumps({"files":r})},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5}})
         g={}
         for f in q['files']:
             n=f['name'];k='設計課' if '設計' in n or 'Figma' in n else '京都旅行' if '金閣' in n or 'IMG' in n else '帳務' if re.search('發票|帳單|invoice|預算|報表',n) else 'Screenshots' if '截圖' in n else None

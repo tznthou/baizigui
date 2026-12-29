@@ -402,7 +402,7 @@ func Test縮圖(t *testing.T) {
 	if err := os.Chmod(tool, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := quickLook(context.Background(), tool, "x"); err != nil || string(got) != "PNG" {
+	if got, err := quickLook(context.Background(), tool, "x", 240); err != nil || string(got) != "PNG" {
 		t.Errorf("%s %v", got, err)
 	}
 }

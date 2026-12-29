@@ -60,7 +60,7 @@ func setup(t *testing.T, files map[string]string) (string, *Mover, *plan.Plan) {
 func to(p *plan.Plan, drawer string) []Move {
 	var out []Move
 	for _, it := range p.Items {
-		out = append(out, Move{it.ID, drawer})
+		out = append(out, Move{ID: it.ID, Drawer: drawer})
 	}
 	return out
 }
@@ -194,7 +194,7 @@ func TestApply拒絕不合格的要求(t *testing.T) {
 	d, m, p := setup(t, map[string]string{"a.txt": "A"})
 	id := p.Items[0].ID
 	for name, mv := range map[string][]Move{
-		"空的": nil, "不存在": {{999, "x"}}, "重複": {{id, "x"}, {id, "y"}}, "跳出去": {{id, "../x"}}, "沒名字": {{id, ""}},
+		"空的": nil, "不存在": {{ID: 999, Drawer: "x"}}, "重複": {{ID: id, Drawer: "x"}, {ID: id, Drawer: "y"}}, "跳出去": {{ID: id, Drawer: "../x"}}, "沒名字": {{ID: id, Drawer: ""}},
 	} {
 		if _, err := m.Apply(p, mv); err == nil {
 			t.Errorf("%s 應該被拒絕", name)
@@ -219,14 +219,14 @@ func Test正本不在或改過就不搬重複檔(t *testing.T) {
 	fi, _ := os.Stat(filepath.Join(d, "keep.txt"))
 	it.KeepRel, it.KeepSize, it.KeepMod = "keep.txt", fi.Size(), fi.ModTime()
 	put(t, filepath.Join(d, "keep.txt"), "改了內容")
-	r, err := m.Apply(p, []Move{{it.ID, plan.Hold}})
+	r, err := m.Apply(p, []Move{{ID: it.ID, Drawer: plan.Hold}})
 	if err != nil || r.Moved != 0 || len(r.Failed) != 1 {
 		t.Fatalf("%+v %v", r, err)
 	}
 	if err := os.Remove(filepath.Join(d, "keep.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ = m.Apply(p, []Move{{it.ID, plan.Hold}}); r.Moved != 0 {
+	if r, _ = m.Apply(p, []Move{{ID: it.ID, Drawer: plan.Hold}}); r.Moved != 0 {
 		t.Error("正本不在卻搬了")
 	}
 }
@@ -425,7 +425,7 @@ func Test一批裡很多同名檔案(t *testing.T) {
 		}
 		st := fsx.StatOf(filepath.Join(d, rel), fi)
 		p.Items = append(p.Items, &plan.Item{ID: i + 1, Rel: rel, Name: "同名.txt", Size: fi.Size(), Mod: fi.ModTime(), Dev: st.Dev, Ino: st.Ino})
-		mv = append(mv, Move{i + 1, "抽屜"})
+		mv = append(mv, Move{ID: i + 1, Drawer: "抽屜"})
 	}
 	r, err := m.Apply(p, mv)
 	if err != nil || r.Moved != len(files) {
@@ -467,4 +467,69 @@ func Test搬的當下抽屜被換掉就不搬(t *testing.T) {
 	}
 	body(t, filepath.Join(d, "a.txt"))
 	gone(t, filepath.Join(other, "a.txt"))
+}
+
+func byName(p *plan.Plan) map[string]*plan.Item {
+	m := map[string]*plan.Item{}
+	for _, it := range p.Items {
+		m[it.Name] = it
+	}
+	return m
+}
+
+func Test改名後能復原(t *testing.T) {
+	d, m, p := setup(t, map[string]string{"IMG_1.png": "1", "IMG_2.png": "2", "IMG_3.png": "3", "清楚.txt": "4", "山景.png": "原本就有"})
+	it := byName(p)
+	var saw []string
+	r, err := m.ApplyWatch(p, []Move{
+		{ID: it["IMG_1.png"].ID, Drawer: "旅行", Name: "金閣寺.png"},
+		{ID: it["IMG_2.png"].ID, Drawer: "旅行", Name: "金閣寺.png"}, // 兩個建議一樣
+		{ID: it["IMG_3.png"].ID, Name: "山景.png"},                // 留在原地，而且名字已經有人用
+		{ID: it["清楚.txt"].ID, Drawer: "旅行", Name: "清楚.txt"},     // 名字沒變不算改名
+	}, func(n, dr string) { saw = append(saw, dr+"/"+n) })
+	if err != nil || r.Moved != 4 || r.Renamed != 3 || r.Stayed != 1 || r.Drawers != 1 || len(r.Failed) != 0 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	for f, want := range map[string]string{"旅行/金閣寺.png": "1", "旅行/金閣寺 2.png": "2", "山景 2.png": "3", "山景.png": "原本就有", "旅行/清楚.txt": "4"} {
+		if got := body(t, filepath.Join(d, f)); got != want {
+			t.Errorf("%s：%q", f, got)
+		}
+	}
+	if strings.Join(saw, " ") != "旅行/金閣寺.png 旅行/金閣寺.png /山景.png 旅行/清楚.txt" {
+		t.Errorf("%q", saw)
+	}
+	saw = nil
+	u, err := m.UndoWatch(r.Batch, func(n, dr string) { saw = append(saw, dr+"/"+n) })
+	if err != nil || u.Moved != 4 {
+		t.Fatalf("%+v %v", u, err)
+	}
+	for f, want := range map[string]string{"IMG_1.png": "1", "IMG_2.png": "2", "IMG_3.png": "3", "山景.png": "原本就有", "清楚.txt": "4"} {
+		if got := body(t, filepath.Join(d, f)); got != want {
+			t.Errorf("復原 %s：%q", f, got)
+		}
+	}
+	gone(t, filepath.Join(d, "旅行"))
+	gone(t, filepath.Join(d, "山景 2.png"))
+	if saw[1] != "/IMG_3.png" {
+		t.Errorf("只改名的復原時沒有抽屜：%q", saw)
+	}
+}
+
+func Test不合格的新檔名一個都不搬(t *testing.T) {
+	d, m, p := setup(t, map[string]string{"a.pdf": "A", "b.pdf": "B"})
+	it := byName(p)
+	for _, bad := range []string{"../x.pdf", "x.exe", "x", ".x.pdf", "x/y.pdf", ".pdf", " .pdf", "x\u202Efdp.pdf", "~x.pdf", strings.Repeat("長", 90) + ".pdf"} {
+		if _, err := m.Apply(p, []Move{{ID: it["b.pdf"].ID, Drawer: "抽屜"}, {ID: it["a.pdf"].ID, Drawer: "抽屜", Name: bad}}); err == nil {
+			t.Errorf("%q 應該被拒絕", bad)
+		}
+	}
+	for _, same := range []string{"a.pdf", "A.pdf"} {
+		if _, err := m.Apply(p, []Move{{ID: it["a.pdf"].ID, Name: same}}); err == nil {
+			t.Errorf("留在原地又沒改名（%s）應該被拒絕", same)
+		}
+	}
+	if body(t, filepath.Join(d, "a.pdf")) != "A" || body(t, filepath.Join(d, "b.pdf")) != "B" {
+		t.Error("檔案被動到")
+	}
+	gone(t, filepath.Join(d, "抽屜"))
 }

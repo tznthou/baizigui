@@ -3,6 +3,7 @@ package ai
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,6 +19,7 @@ type compat struct {
 	client *http.Client
 	local  bool
 	deep   bool // DeepSeek：只支援 json_object，而且預設會長考
+	quick  bool // Ollama：關掉長考，本機模型才不會一個檔案想好幾分鐘
 }
 
 // Batch 是一次判斷的檔案數。
@@ -30,7 +32,7 @@ func (c *compat) Batch() int {
 
 func newCompat(p Profile, name string) *compat {
 	p.BaseURL = strings.TrimRight(p.BaseURL, "/")
-	return &compat{p: p, local: name == Ollama || name == Custom, deep: name == DeepSeek, client: &http.Client{
+	return &compat{p: p, local: name == Ollama || name == Custom, deep: name == DeepSeek, quick: name == Ollama, client: &http.Client{
 		Timeout: 5 * time.Minute, // 本機模型可能很慢
 		// 不跟著轉址走，金鑰只會送到使用者填的那個網址。
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -38,6 +40,10 @@ func newCompat(p Profile, name string) *compat {
 }
 
 func (c *compat) do(ctx context.Context, method, path string, body any, out any) (int, error) {
+	return c.doURL(ctx, method, c.p.BaseURL+path, body, out)
+}
+
+func (c *compat) doURL(ctx context.Context, method, url string, body any, out any) (int, error) {
 	var r io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -46,7 +52,7 @@ func (c *compat) do(ctx context.Context, method, path string, body any, out any)
 		}
 		r = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.p.BaseURL+path, r)
+	req, err := http.NewRequestWithContext(ctx, method, url, r)
 	if err != nil {
 		return 0, errors.New("服務網址的格式不對")
 	}
@@ -73,7 +79,7 @@ func (c *compat) do(ctx context.Context, method, path string, body any, out any)
 	return resp.StatusCode, nil
 }
 
-func (c *compat) Complete(ctx context.Context, system, user string, schema map[string]any) (string, Usage, error) {
+func (c *compat) Complete(ctx context.Context, system, user string, schema map[string]any, images ...Image) (string, Usage, error) {
 	if c.p.Model == "" {
 		return "", Usage{}, errors.New("還沒有選擇型號")
 	}
@@ -81,11 +87,20 @@ func (c *compat) Complete(ctx context.Context, system, user string, schema map[s
 	if err != nil {
 		return "", Usage{}, err
 	}
+	var ask any = user
+	if len(images) > 0 {
+		parts := []map[string]any{}
+		for _, m := range images {
+			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{
+				"url": "data:" + m.Mime + ";base64," + base64.StdEncoding.EncodeToString(m.Data)}})
+		}
+		ask = append(parts, map[string]any{"type": "text", "text": user})
+	}
 	body := map[string]any{
 		"model": c.p.Model,
-		"messages": []map[string]string{
+		"messages": []map[string]any{
 			{"role": "system", "content": system + "\n\n只回覆符合這個 JSON Schema 的 JSON，不要加其他文字：\n" + string(hint)},
-			{"role": "user", "content": user},
+			{"role": "user", "content": ask},
 		},
 		"response_format": map[string]any{
 			"type":        "json_schema",
@@ -95,6 +110,10 @@ func (c *compat) Complete(ctx context.Context, system, user string, schema map[s
 	if c.deep {
 		body["response_format"] = map[string]any{"type": "json_object"}
 		body["reasoning_effort"] = "low" // 分類不需要長考
+	}
+	if c.quick {
+		body["reasoning_effort"] = "none"
+		body["max_tokens"] = 4000 // 小模型偶爾會停不下來
 	}
 	var used Usage
 	for try := 0; ; try++ {
@@ -125,7 +144,11 @@ func (c *compat) ask(ctx context.Context, body map[string]any) (string, Usage, e
 	}
 	code, err := c.do(ctx, http.MethodPost, "/chat/completions", body, &out)
 	if code == http.StatusBadRequest || code == http.StatusUnprocessableEntity {
-		delete(body, "response_format") // 有些服務不支援 json_schema，改靠提示詞
+		// 有些服務不支援 json_schema 或思考設定，改靠提示詞
+		delete(body, "response_format")
+		if c.quick {
+			delete(body, "reasoning_effort")
+		}
 		_, err = c.do(ctx, http.MethodPost, "/chat/completions", body, &out)
 	}
 	if err != nil {
