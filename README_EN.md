@@ -136,8 +136,24 @@ Sorting 3,000 loose files, the app itself used 14 to 18 MB (measured on Linux, b
 
 - It has no built-in browser. It borrows the one you already have open.
 - A scan keeps totals and the 40 largest files per level, not every file name.
+- It remembers recently viewed folders, so going back is instant. This stays in memory only, is capped, and is dropped once files move.
 - Close the tab and the program quits 90 seconds later. Nothing lingers in the background.
 - When looking inside, it opens one file at a time and lets it go. Decoding a large photo briefly takes more. The local model needs several GB of its own, used by Ollama.
+
+## How Fast It Opens a Folder
+
+Measured on GitHub's Mac (5 cores), alternating between 0.4.0 and 0.3.2:
+
+| Folder | First scan | Going back |
+|--------|------------|------------|
+| 100,000 small files | 1.15 s → 0.07 s | 1.2 s → under 0.001 s |
+| Homebrew, 170,000 files | 3.8 s → 0.28 s | 3.4 s → under 0.001 s |
+
+- This is the time the program needs, without the browser's drawing. Files the system has not read since startup take longer.
+- It reads several folders at once. On a Mac it also asks for file sizes in batches instead of one by one.
+- Going back shows the last result right away, then rescans in the background and updates if anything changed.
+- The cost is memory: after viewing six large folders, the app itself went from 15 MB to 22 MB.
+- To measure it yourself: `python build/bench.py <old> <new> <work folder>`.
 
 ## Architecture
 
