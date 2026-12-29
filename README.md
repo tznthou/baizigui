@@ -57,11 +57,13 @@
 
 ### Mac
 
-需要 macOS 13 以上，Apple 晶片和 Intel 都能用。下載 `baizigui-mac.zip`，解壓縮後把 `百子櫃.app` 拖進「應用程式」。App 沒有 Apple 開發者簽章，第一次打開會被擋，先在終端機執行一次：
+需要 macOS 13 以上，Apple 晶片和 Intel 都能用。下載 `baizigui-mac.zip`，解壓縮後把 `百子櫃.app` 拖進「應用程式」。App 沒有 Apple 開發者簽章，每次下載的新版第一次打開都會被擋，先在終端機執行一次：
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/百子櫃.app
 ```
+
+更新時先按舊版右上角的「結束」，再把新的 `百子櫃.app` 拖進「應用程式」取代舊版，然後再執行一次上面的指令。設定和整理紀錄都會留著。
 
 第一次看「下載項目」等資料夾時，macOS 會詢問權限。看整個家目錄時會走進各個 App 的資料，可能連續問好幾次。不允許也沒關係，那些資料夾會標成沒有權限。
 
@@ -262,6 +264,7 @@ http://127.0.0.1:32979/#c=53bead77…
 build/package.sh           # 在 Mac 上打包到 dist/
 build/package-windows.sh   # 打包 Windows 版，任何系統都能跑
 build/smoke.sh             # 對打包好的 Mac App 做一輪操作
+build/install-mac.sh <新版壓縮檔> <版號> [舊版壓縮檔]   # 照安裝步驟裝起來再從 Finder 打開，只在測試機上跑
 python build/smoke-windows.py dist/windows/百子櫃.exe   # 同上，在 Windows 上跑
 python3 build/pick-mac.py <執行檔> <截圖資料夾>       # 打開真的選擇資料夾視窗來測，會用到鍵盤
 python build/pick-windows.py <執行檔> <截圖資料夾>    # 同上，在 Windows 上跑

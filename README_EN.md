@@ -57,11 +57,13 @@ Download from the [latest release](https://github.com/tznthou/baizigui/releases/
 
 ### Mac
 
-Needs macOS 13 or later, built for both Apple silicon and Intel. Download `baizigui-mac.zip`, unzip it and drag `百子櫃.app` into Applications. The app has no Apple developer signature, so macOS blocks the first launch. Run this once in Terminal:
+Needs macOS 13 or later, built for both Apple silicon and Intel. Download `baizigui-mac.zip`, unzip it and drag `百子櫃.app` into Applications. The app has no Apple developer signature, so macOS blocks the first launch of every version you download. Run this once in Terminal each time:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/百子櫃.app
 ```
+
+To update, press 結束 (quit) at the top right of the old version, drag the new `百子櫃.app` into Applications to replace it, then run the command again. Settings and history are kept.
 
 macOS asks for permission the first time you look at folders like Downloads. Viewing your whole home folder reaches into other apps' data and can trigger several prompts in a row. Declining is fine: those folders are just marked as unreadable.
 
@@ -262,6 +264,7 @@ Packaging and checks:
 build/package.sh           # package on a Mac, output in dist/
 build/package-windows.sh   # package for Windows, runs on any system
 build/smoke.sh             # exercise the packaged Mac app
+build/install-mac.sh <new zip> <version> [old zip]   # install as a user would, then open from Finder; test machines only
 python build/smoke-windows.py dist/windows/百子櫃.exe   # the same, on Windows
 python3 build/pick-mac.py <binary> <screenshot folder>      # opens the real folder window and types into it
 python build/pick-windows.py <binary> <screenshot folder>   # the same, on Windows
