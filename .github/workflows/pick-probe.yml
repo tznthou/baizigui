@@ -18,4 +18,9 @@ jobs:
           go build -o "$RUNNER_TEMP/new.exe" .
           git worktree add -q "$RUNNER_TEMP/old" origin/main && (cd "$RUNNER_TEMP/old" && go build -o "$RUNNER_TEMP/old.exe" .)
           mkdir -p shots
-          for i in 1 2 3; do for v in old new; do echo "== $v $i"; python build/pick-windows.py "$RUNNER_TEMP/$v.exe" shots || true; done; done
+          sed 's/time.sleep(0.2)/time.sleep(0.001)/; s/range(1, 11)/range(1, 61)/' build/pick-windows.py > "$RUNNER_TEMP/tight.py"
+          grep -c 'range(1, 61)\|sleep(0.001)' "$RUNNER_TEMP/tight.py"
+          for load in 0 1; do
+            if [ $load = 1 ]; then for k in 1 2 3 4 5 6; do timeout 400 python -c "while True: pass" & done; fi
+            for i in 1 2; do for v in old new; do echo "== $v $i load=$load"; python "$RUNNER_TEMP/tight.py" "$RUNNER_TEMP/$v.exe" shots | grep '關\|開' || true; done; done
+          done
