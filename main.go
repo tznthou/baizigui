@@ -14,17 +14,17 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"baizigui/internal/fsx"
 	"baizigui/internal/server"
 )
 
-var version = "0.1.2"
+var version = "0.2.0"
 
 type runInfo struct {
 	Port  int    `json:"port"`
@@ -61,9 +61,13 @@ func main() {
 
 func dataDir() (string, error) {
 	if d := os.Getenv("BAIZIGUI_DATA"); d != "" {
+		d, err := filepath.Abs(d)
+		if err != nil {
+			return "", err
+		}
 		return d, os.MkdirAll(d, 0o700)
 	}
-	base, err := os.UserConfigDir()
+	base, err := dataBase()
 	if err != nil {
 		return "", err
 	}
@@ -86,7 +90,9 @@ func launch(dir string, noOpen bool, idle time.Duration) error {
 		defer logf.Close()
 		cmd := exec.Command(self, "-serve", "-idle", idle.String())
 		cmd.Stdout, cmd.Stderr = logf, logf
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		// 背景服務不能留在使用者的資料夾裡執行，否則那個資料夾在 Windows 上刪不掉，隨身碟也退不出來。
+		cmd.Dir, cmd.Env = dir, append(os.Environ(), "BAIZIGUI_DATA="+dir)
+		cmd.SysProcAttr = detached()
 		if err := cmd.Start(); err != nil {
 			return err
 		}
@@ -143,23 +149,6 @@ func entry(dir string) (string, error) {
 	return out.URL, nil
 }
 
-func openURL(url string) error {
-	if runtime.GOOS == "darwin" {
-		return exec.Command("/usr/bin/open", url).Run()
-	}
-	return exec.Command("xdg-open", url).Run()
-}
-
-func alert(err error) {
-	if runtime.GOOS != "darwin" {
-		return
-	}
-	const script = `on run argv
-display alert "百子櫃沒能啟動" message (item 1 of argv)
-end run`
-	_ = exec.Command("/usr/bin/osascript", "-e", script, err.Error()).Run()
-}
-
 func runServer(dir string, idle time.Duration) error {
 	debug.SetGCPercent(40) // 寧可多回收幾次，也不要多占記憶體
 	lock, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
@@ -170,7 +159,7 @@ func runServer(dir string, idle time.Duration) error {
 	// 連點兩下 App 可能同時開兩個服務，拿不到鎖的那個讓位。
 	// 但上一個服務也可能正在收尾，所以先等一下，等到了就接手。
 	for i := 0; ; i++ {
-		if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+		if tryLock(lock) == nil {
 			break
 		}
 		if _, err := entry(dir); err == nil || i >= 80 {
@@ -189,7 +178,7 @@ func runServer(dir string, idle time.Duration) error {
 	if err != nil {
 		return err
 	}
-	if h, err := filepath.EvalSymlinks(home); err == nil {
+	if h, err := fsx.Resolve(home); err == nil {
 		home = h
 	}
 	ri := runInfo{Port: ln.Addr().(*net.TCPAddr).Port, Token: server.NewToken(), PID: os.Getpid()}

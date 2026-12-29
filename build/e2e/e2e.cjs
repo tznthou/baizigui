@@ -1,8 +1,8 @@
 // 用真的瀏覽器走一遍完整流程。用法：node e2e.cjs <網址> <假家目錄> <瀏覽器> <截圖資料夾>
-const pw=require('playwright');const chromium=pw[process.argv[4]||'chromium'];const fs=require('fs');
+const pw=require('playwright');const chromium=pw[process.argv[4]||'chromium'];const fs=require('fs');const win=process.platform==='win32';
 const ok=(c,m)=>{console.log((c?'ok   ':'FAIL ')+m);if(!c)process.exitCode=1};
 const D=process.argv[3]+'/Downloads',out=process.argv[5]||'.';const ls=()=>{const r=[];const w=(d,p)=>{for(const e of fs.readdirSync(d,{withFileTypes:true}))e.isDirectory()?w(d+'/'+e.name,p+e.name+'/'):r.push(p+e.name)};w(D,'');return r.sort().join('\n')};
-(async()=>{const b=await chromium.launch();const c=await b.newContext({viewport:{width:1360,height:820}});const p=await c.newPage();p.setDefaultTimeout(8000);
+(async()=>{const b=await chromium.launch(win?{channel:'msedge'}:{});const c=await b.newContext({viewport:{width:1360,height:820}});const p=await c.newPage();p.setDefaultTimeout(8000);
 let dialogs=0;p.on('dialog',d=>{dialogs++;d.dismiss()});const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>!shooting&&/Content Security|Refused/.test(m.text())&&errs.push(m.text()));
 // Playwright 截圖時會插入自己的樣式，WebKit 會回報被 CSP 擋下；那不是 App 的錯，截圖期間不收集。
 let shooting=false;const shot=async f=>{shooting=true;await p.screenshot({path:out+f});await p.waitForTimeout(100);shooting=false};
@@ -19,7 +19,8 @@ await p.click('.drawer[data-drawer=""]');await p.waitForTimeout(300);
 const n0=await p.locator('.drawer[data-drawer="帳務"] .num').textContent();
 await p.locator('.file',{hasText:'讀書筆記'}).dragTo(p.locator('.drawer[data-drawer="帳務"]'));const n1=await p.locator('.drawer[data-drawer="帳務"] .num').textContent();ok(n0!==n1,`拖進抽屜 ${n0} -> ${n1}`);
 // 勾選後移動、XSS 檔名
-await p.locator('.file',{hasText:'onerror'}).locator('input').check();await p.selectOption('.trayhead select',{label:'設計課'});await p.click('.drawer[data-drawer="設計課"]');ok(await p.locator('.file',{hasText:'<img src=x'}).count()===1,'奇怪檔名照原樣顯示');
+await p.locator('.file',{hasText:'onerror'}).locator('input').check();await p.selectOption('.trayhead select',{label:'設計課'});await p.click('.drawer[data-drawer="設計課"]');ok(await p.locator('.file',{hasText:win?'&lt;img src=x':'<img src=x'}).count()===1,'奇怪檔名照原樣顯示');
+if(win){const names=(await p.locator('.file b').allTextContents()).concat(await p.locator('#cabinet').textContent());ok(!names.join().includes('desktop.ini')&&!names.join().includes('.lnk'),'隱藏檔和捷徑檔不列入')}
 // 改名、不合格名稱
 await p.fill('.trayhead input.name','../壞');await p.press('.trayhead input.name','Enter');await p.waitForSelector('#toast:not([hidden])');ok(await p.locator('.drawer[data-drawer="設計課"]').count()===1,'擋掉不合格名稱');await p.click('#toast-x');
 await p.fill('.trayhead input.name','設計課 2026');await p.press('.trayhead input.name','Enter');await p.waitForSelector('.drawer[data-drawer="設計課 2026"]');
@@ -33,7 +34,8 @@ ok(fs.existsSync(D+'/旅行照片/金閣寺 (1).jpg')&&fs.existsSync(D+'/設計�
 await p.click('#done-map');await p.waitForSelector('.tile');await p.click('#open-history');await p.waitForSelector('.his');await shot('/10his.png');await p.click('.his .btn');await p.waitForSelector('#v-done:not([hidden])');
 ok(ls()===before,'復原後和一開始完全一樣');
 await p.click('#done-map');await p.waitForSelector('.tile');await p.locator('.tile.dir').first().focus();await p.keyboard.press('Enter');await p.waitForFunction(()=>document.querySelectorAll('#crumbs li').length===2);ok(true,'鍵盤走進資料夾');
+if(win){await p.fill('#path','"'+D.replaceAll('/','\\')+'"');await p.press('#path','Enter');await p.waitForFunction(()=>document.querySelectorAll('#crumbs li').length===1&&!document.querySelector('#v-map').hidden);await p.click('#do-clean');await p.waitForSelector('#v-plan:not([hidden])');const t=await p.textContent('#tray');ok(t.includes('舊版安裝程式.exe')&&t.includes('金閣寺')&&!t.includes('小工具'),'找重複檔不拆程式資料夾');await shot('/11clean.png');await p.click('#plan-back')}
 await p.fill('#path','~/沒有這個');await p.press('#path','Enter');await p.waitForSelector('#toast:not([hidden])');ok((await p.textContent('#toast-text')).includes('找不到'),'找不到資料夾有說明');
-await p.fill('#path','~/Library');await p.press('#path','Enter');await p.waitForSelector('#guard:not([hidden])');ok(await p.locator('#actions').isHidden(),'系統資料夾只能看');
+await p.fill('#path',win?'~\\AppData':'~/Library');await p.press('#path','Enter');await p.waitForSelector('#guard:not([hidden])');ok(await p.locator('#actions').isHidden(),'系統資料夾只能看');
 ok(dialogs===0,'沒有彈出對話框');ok(errs.length===0,'沒有程式錯誤 '+errs.join('|'));
 await p.click('#quit');await p.waitForFunction(()=>document.body.textContent.includes('已經結束'));await b.close()})().catch(e=>{console.error('FAIL',e.message);process.exit(1)})

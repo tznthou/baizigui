@@ -13,7 +13,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -300,7 +299,7 @@ func explain(err error) string {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "等太久了，請再試一次"
 	case errors.Is(err, fs.ErrPermission):
-		return "沒有權限讀這個資料夾。到「系統設定 → 隱私權與安全性 → 檔案與檔案夾」允許百子櫃，再試一次。"
+		return denied
 	case errors.Is(err, fs.ErrNotExist):
 		return "找不到這個資料夾"
 	}
@@ -314,18 +313,16 @@ type place struct {
 
 func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	var places []place
-	for _, p := range [][2]string{{"下載項目", "Downloads"}, {"桌面", "Desktop"}, {"文件", "Documents"}, {"圖片", "Pictures"}, {"影片", "Movies"}, {"音樂", "Music"}} {
-		full := filepath.Join(s.opt.Home, p[1])
+	for _, p := range usual(s.opt.Home) {
 		// 只看存不存在，不讀內容，免得一開啟就跳出一排權限詢問。
-		if fi, err := os.Lstat(full); err == nil && fi.IsDir() {
-			places = append(places, place{p[0], full})
+		if fi, err := os.Lstat(p.Path); err == nil && fi.IsDir() {
+			places = append(places, p)
 		}
 	}
-	places = append(places, place{"個人專屬", s.opt.Home})
 	s.mu.Lock()
 	cfg := s.publicConfig()
 	s.mu.Unlock()
-	reply(w, map[string]any{"places": places, "home": s.opt.Home, "settings": cfg, "version": s.opt.Version, "mac": runtime.GOOS == "darwin"})
+	reply(w, map[string]any{"places": places, "home": s.opt.Home, "settings": cfg, "version": s.opt.Version, "os": runtime.GOOS, "sep": string(filepath.Separator)})
 }
 
 func (s *Server) publicConfig() map[string]any {
@@ -373,14 +370,14 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 
 // resolve 把使用者給的路徑變成真正的絕對路徑。
 func (s *Server) resolve(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "~" || strings.HasPrefix(raw, "~/") {
+	raw = tidyPath(strings.TrimSpace(raw))
+	if raw == "~" || strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, "~"+string(filepath.Separator)) {
 		raw = filepath.Join(s.opt.Home, strings.TrimPrefix(raw, "~"))
 	}
 	if !filepath.IsAbs(raw) {
-		return "", errors.New("請輸入完整路徑，例如 ~/Downloads")
+		return "", errors.New("請輸入完整路徑，例如 " + filepath.Join(s.opt.Home, "Downloads"))
 	}
-	p, err := filepath.EvalSymlinks(raw)
+	p, err := fsx.Resolve(raw)
 	if err != nil {
 		return "", err
 	}
@@ -441,7 +438,7 @@ func (s *Server) viewMap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rel, err := filepath.Rel(root, path)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+	if err != nil || !filepath.IsLocal(rel) {
 		fail(w, http.StatusBadRequest, "這個位置不在目前掃描的範圍裡")
 		return
 	}
@@ -693,7 +690,7 @@ func (s *Server) thumb(w http.ResponseWriter, r *http.Request) {
 	}
 	path := filepath.Join(p.Root, it.Rel)
 	fi, err := os.Lstat(path)
-	if err != nil || !it.Same(fi) || fsx.Dataless(fi) {
+	if err != nil || !it.Same(path, fi) || fsx.Dataless(fi) {
 		http.NotFound(w, r)
 		return
 	}
@@ -726,12 +723,8 @@ func (s *Server) reveal(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "檔案已經不在這裡了")
 		return
 	}
-	if runtime.GOOS != "darwin" {
-		fail(w, http.StatusNotImplemented, "只有在 Mac 上才能用 Finder 顯示")
-		return
-	}
-	if err := exec.Command("/usr/bin/open", "-R", in.Path).Run(); err != nil {
-		fail(w, http.StatusInternalServerError, "Finder 沒有回應")
+	if err := show(in.Path); err != nil {
+		fail(w, http.StatusInternalServerError, "沒辦法在檔案管理員裡顯示這個檔案")
 		return
 	}
 	reply(w, map[string]bool{"ok": true})

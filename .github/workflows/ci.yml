@@ -4,6 +4,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: 要打包哪個平台
+        type: choice
+        options: [all, windows, mac]
+        default: all
 permissions:
   contents: read
 jobs:
@@ -15,12 +21,52 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: test -z "$(gofmt -l .)"
-      - run: go vet ./... && GOOS=darwin GOARCH=arm64 go vet ./...
+      - run: go vet ./... && GOOS=darwin GOARCH=arm64 go vet ./... && GOOS=windows go vet ./...
       - run: go test -race ./...
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+  windows:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'mac'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run: { shell: bash }
+    env: { PYTHONUTF8: "1" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: go test ./...
+      # 打包和完整流程比較久，只有手動觸發時才跑
+      - if: github.event_name == 'workflow_dispatch'
+        run: build/package-windows.sh
+      - name: 對打包好的執行檔做一輪操作
+        if: github.event_name == 'workflow_dispatch'
+        run: python build/smoke-windows.py "dist/windows/百子櫃.exe"
+      - name: 用 Edge 走一遍完整流程
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          H="$(cygpath -m "$USERPROFILE")/baizigui-e2e"; mkdir -p shots "$RUNNER_TEMP/pw"
+          python build/e2e/seed.py "$H"
+          python build/e2e/fakeai.py &
+          (cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm i --silent playwright)
+          URL=$(USERPROFILE="$(cygpath -w "$H")" BAIZIGUI_DATA="$(cygpath -w "$H/data")" "dist/windows/百子櫃.exe" -no-open -idle 5m)
+          NODE_PATH="$(cygpath -w "$RUNNER_TEMP/pw/node_modules")" node build/e2e/e2e.cjs "$URL" "$H" chromium shots
+      - name: TEMP
+        if: always()
+        run: for f in 2map 8ai 11clean; do echo "@@$f"; base64 -w 4000 shots/$f.png; done; echo @@end
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch'
+        with:
+          name: shots-windows
+          path: shots
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: baizigui-windows
+          path: dist/windows
   # macOS 的執行時間比較貴，只有手動觸發時才跑
   mac:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.platform != 'windows'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:

@@ -1,7 +1,7 @@
 """在指定的假家目錄放測試檔案。"""
 import os,sys,time,random,struct,zlib
-home=sys.argv[1]; d=home+'/Downloads'; random.seed(4)
-os.makedirs(d+'/旅行照片/京都',exist_ok=True); os.makedirs(d+'/Screenshots',exist_ok=True); os.makedirs(d+'/my-app/src',exist_ok=True); os.makedirs(home+'/Library/X',exist_ok=True); os.makedirs(d+'/Demo.app/Contents',exist_ok=True)
+win=os.name=="nt"; home=sys.argv[1]; d=home+'/Downloads'; random.seed(4)
+os.makedirs(d+'/旅行照片/京都',exist_ok=True); os.makedirs(d+'/Screenshots',exist_ok=True); os.makedirs(d+'/my-app/src',exist_ok=True); os.makedirs(home+('/AppData/X' if win else '/Library/X'),exist_ok=True); os.makedirs(d+'/Demo.app/Contents',exist_ok=True)
 for x in ['Desktop','Documents','Pictures']: os.makedirs(home+'/'+x,exist_ok=True)
 def png(c,w=320,h=220):
     raw=b''.join(b'\0'+bytes([(c[0]+x//4)%256 if k==0 else (c[1]+y//3)%256 if k==1 else c[2] for x in range(w) for k in range(3)]) for y in range(h))
@@ -17,5 +17,10 @@ b=random.randbytes(7000*1024)
 w('旅行照片/京都/金閣寺.jpg',0,300,b); w('金閣寺 (1).jpg',0,20,b); w('金閣寺 副本.jpg',0,10,b)
 for i in range(6): w(f'旅行照片/京都/DSC_{i}.jpg',5200+i*400,300)
 w('my-app/package.json',1); w('my-app/src/a.js',900); w('Demo.app/Contents/bin',15000); w('.DS_Store',6)
-os.symlink('/etc/hosts',d+'/hosts捷徑') if not os.path.lexists(d+'/hosts捷徑') else None
-w('<img src=x onerror=alert(1)>.txt',3)
+if win: # Windows 檔名不能有角括號；另外放捷徑檔、隱藏的 desktop.ini 和一套免安裝程式
+    import ctypes
+    w('&lt;img src=x onerror=alert(1)&gt;.txt',3); w('Word.lnk',1); w('desktop.ini',1); ctypes.windll.kernel32.SetFileAttributesW(d+'/desktop.ini',6)
+    os.makedirs(d+'/小工具',exist_ok=True); w('小工具/tool.exe',300,90); w('小工具/tool.dll',300,90); w('舊版安裝程式.exe',300,90)
+else:
+    if not os.path.lexists(d+'/hosts捷徑'): os.symlink('/etc/hosts',d+'/hosts捷徑')
+    w('<img src=x onerror=alert(1)>.txt',3)

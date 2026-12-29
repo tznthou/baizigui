@@ -47,7 +47,7 @@ func TestStat(t *testing.T) {
 	if !Dataless(fi) {
 		t.Skip("這個檔案系統不支援稀疏檔")
 	}
-	if StatOf(fi).Alloc != 0 || StatOf(fi).Ino == 0 {
-		t.Errorf("%+v", StatOf(fi))
+	if s := StatOf(p, fi); s.Alloc != 0 || s.Ino == 0 {
+		t.Errorf("%+v", s)
 	}
 }

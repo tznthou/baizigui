@@ -83,7 +83,7 @@ func Clean(ctx context.Context, root, home string, now time.Time, prog *Progress
 	}
 	sort.Slice(order, func(i, j int) bool { return order[i] > order[j] })
 	for _, s := range order {
-		for _, g := range sameContent(ctx, root, uniqueInodes(bySize[s]), prog) {
+		for _, g := range sameContent(ctx, root, uniqueInodes(root, bySize[s]), prog) {
 			sortKeepFirst(g)
 			group++
 			for _, x := range g[1:] {
@@ -91,7 +91,7 @@ func Clean(ctx context.Context, root, home string, now time.Time, prog *Progress
 					p.Truncated++
 					continue
 				}
-				it := newItem(len(p.Items)+1, x.rel, x.fi)
+				it := newItem(len(p.Items)+1, root, x.rel, x.fi)
 				it.Drawer, it.Group, it.KeepRel = Hold, group, g[0].rel
 				it.KeepSize, it.KeepMod = g[0].fi.Size(), g[0].fi.ModTime()
 				it.Reason = "內容和「" + g[0].rel + "」完全相同"
@@ -108,9 +108,13 @@ func Clean(ctx context.Context, root, home string, now time.Time, prog *Progress
 		if used[x.rel] || len(p.Items) >= MaxItems {
 			continue
 		}
-		it := newItem(len(p.Items)+1, x.rel, x.fi)
+		it := newItem(len(p.Items)+1, root, x.rel, x.fi)
 		it.Drawer = Hold
-		it.Reason = fmt.Sprintf("安裝檔，已經放了 %d 天", int(now.Sub(x.fi.ModTime()).Hours()/24))
+		what := "安裝檔"
+		if strings.EqualFold(filepath.Ext(x.rel), ".exe") {
+			what = "可能是安裝檔" // exe 也可能是免安裝的小工具，不說死
+		}
+		it.Reason = fmt.Sprintf("%s，已經放了 %d 天", what, int(now.Sub(x.fi.ModTime()).Hours()/24))
 		p.Items = append(p.Items, it)
 	}
 	if skippedCloud > 0 {
@@ -124,7 +128,7 @@ func walkFiles(ctx context.Context, root, home string, fn func(rel string, fi os
 	if err != nil {
 		return err
 	}
-	dev := fsx.StatOf(rfi).Dev
+	dev := fsx.Usage(root, rfi).Dev
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if e := ctx.Err(); e != nil {
 			return e
@@ -144,23 +148,23 @@ func walkFiles(ctx context.Context, root, home string, fn func(rel string, fi os
 				(name == Hold && filepath.Dir(path) == root) {
 				return fs.SkipDir
 			}
-			if filepath.Dir(path) == home && (name == "Library" || name == "Applications") {
+			if guard.IsAppData(path, home) {
 				return fs.SkipDir
 			}
-			if fi, err := d.Info(); err != nil || fsx.StatOf(fi).Dev != dev {
+			if fi, err := d.Info(); err != nil || fsx.Hidden(fi) || fsx.Usage(path, fi).Dev != dev {
 				return fs.SkipDir
 			}
-			if guard.IsProject(path) {
+			if guard.IsProject(path) || guard.IsProgram(path) {
 				return fs.SkipDir
 			}
 			return nil
 		}
 		// 名稱不是 UTF-8 的檔案寫不進復原紀錄，搬了就回不來，所以不列入。
-		if !d.Type().IsRegular() || !utf8.ValidString(d.Name()) || hidden(d.Name()) || kind.Partial(d.Name()) {
+		if !utf8.ValidString(d.Name()) || hidden(d.Name()) || kind.Partial(d.Name()) || kind.Shortcut(d.Name()) {
 			return nil
 		}
 		fi, err := d.Info()
-		if err != nil {
+		if err != nil || fsx.Hidden(fi) || !fsx.Regular(path, fi) {
 			return nil
 		}
 		fn(relTo(root, path), fi)
@@ -169,14 +173,14 @@ func walkFiles(ctx context.Context, root, home string, fn func(rel string, fi os
 }
 
 // uniqueInodes 去掉硬連結：它們共用空間，移走也省不到。
-func uniqueInodes(in []found) []found {
+func uniqueInodes(root string, in []found) []found {
 	type key struct{ d, i uint64 }
 	seen := map[key]bool{}
 	out := in[:0]
 	for _, x := range in {
-		st := fsx.StatOf(x.fi)
+		st := fsx.StatOf(filepath.Join(root, x.rel), x.fi)
 		k := key{st.Dev, st.Ino}
-		if seen[k] {
+		if st.Ino != 0 && seen[k] {
 			continue
 		}
 		seen[k] = true

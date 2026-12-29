@@ -66,7 +66,7 @@ func init() {
 	add(Document, DrawerSlide, "ppt pptx key odp")
 	add(Document, DrawerBook, "epub mobi azw3")
 	add(Archive, DrawerArchive, "zip rar 7z tar gz tgz bz2 xz zst")
-	add(Archive, DrawerInstaller, "dmg pkg mpkg iso exe msi")
+	add(Archive, DrawerInstaller, "dmg pkg mpkg iso exe msi msix msixbundle appx appxbundle")
 	add(Code, DrawerCode, "go py js mjs ts tsx jsx java kt swift c h cpp hpp cc cs rb rs php sh zsh sql html css scss vue json yaml yml toml xml ipynb lua dart r plist")
 	add(Other, DrawerFont, "ttf otf ttc woff woff2")
 }
@@ -97,6 +97,15 @@ func Of(name string) Kind {
 func Partial(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".crdownload", ".download", ".part", ".partial", ".opdownload", ".tmp", ".aria2", ".icloud":
+		return true
+	}
+	return false
+}
+
+// Shortcut 判斷是不是 Windows 的捷徑檔。它們放在哪裡是使用者排好的，不拿來分。
+func Shortcut(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".lnk", ".url", ".appref-ms":
 		return true
 	}
 	return false

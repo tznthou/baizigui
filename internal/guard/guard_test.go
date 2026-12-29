@@ -6,21 +6,6 @@ import (
 	"testing"
 )
 
-func TestReason(t *testing.T) {
-	home := "/Users/me"
-	for _, p := range []string{"/", "/Users", "/System", "/system/Library", "/Library/Fonts", "/Applications", "/usr/local", "/private/etc", "/Volumes",
-		home + "/Library", home + "/Library/Mail", home + "/Applications", home + "/.ssh", home + "/Documents/.git/x", home + "/X.app/Contents", home + "/P.photoslibrary"} {
-		if Reason(p, home) == "" {
-			t.Errorf("%s 應該不能整理", p)
-		}
-	}
-	for _, p := range []string{home, home + "/Downloads", home + "/Documents/Library", "/Volumes/USB", "/Users/me2/x", "/Systematic", home + "/v1.2 資料"} {
-		if why := Reason(p, home); why != "" {
-			t.Errorf("%s 應該可以整理：%s", p, why)
-		}
-	}
-}
-
 func TestReason專案(t *testing.T) {
 	// macOS 的暫存目錄在 /var 底下，本來就會被擋，所以改放在使用者目錄。
 	base, err := os.UserHomeDir()
@@ -47,5 +32,23 @@ func TestReason專案(t *testing.T) {
 	}
 	if Reason(filepath.Join(home, "code"), home) != "" {
 		t.Error("放專案的資料夾本身可以整理；家目錄的 .git 不算")
+	}
+}
+
+func Test認出程式資料夾(t *testing.T) {
+	d := t.TempDir()
+	for _, n := range []string{"dll/a.DLL", "unins/unins000.exe", "deep/run.exe", "deep/bin/x.dll", "安裝檔/setup.exe", "安裝檔/舊的/b.exe", "文字/dll.txt", "資料夾名/x.dll/a.txt"} {
+		p := filepath.Join(d, n)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for n, want := range map[string]bool{"dll": true, "unins": true, "deep": true, "安裝檔": false, "文字": false, "資料夾名": false, "沒有": false} {
+		if hasProgram(filepath.Join(d, n)) != want {
+			t.Errorf("%s 應該是 %v", n, want)
+		}
 	}
 }

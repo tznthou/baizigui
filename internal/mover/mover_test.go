@@ -2,6 +2,7 @@ package mover
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -396,7 +397,12 @@ func Test復原不離開整理的資料夾(t *testing.T) {
 	r, _ := m.Apply(p, to(p, "文件"))
 	out := filepath.Join(t.TempDir(), "a.txt")
 	jf := filepath.Join(m.dir, r.Batch+".jsonl")
-	put(t, jf, strings.ReplaceAll(body(t, jf), `"from":"`+filepath.Join(d, "a.txt"), `"from":"`+out))
+	quote := func(s string) string { b, _ := json.Marshal(s); return `"from":` + string(b) } // Windows 路徑的反斜線要跳脫
+	changed := strings.ReplaceAll(body(t, jf), quote(filepath.Join(d, "a.txt")), quote(out))
+	if !strings.Contains(changed, quote(out)) {
+		t.Fatal("紀錄沒有改到")
+	}
+	put(t, jf, changed)
 	if u, err := m.Undo(r.Batch); err != nil || u.Moved != 0 {
 		t.Errorf("%+v %v", u, err)
 	}
@@ -417,7 +423,7 @@ func Test一批裡很多同名檔案(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		st := fsx.StatOf(fi)
+		st := fsx.StatOf(filepath.Join(d, rel), fi)
 		p.Items = append(p.Items, &plan.Item{ID: i + 1, Rel: rel, Name: "同名.txt", Size: fi.Size(), Mod: fi.ModTime(), Dev: st.Dev, Ino: st.Ino})
 		mv = append(mv, Move{i + 1, "抽屜"})
 	}

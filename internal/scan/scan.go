@@ -71,7 +71,7 @@ func Run(ctx context.Context, root string, prog *Progress) (*Dir, error) {
 	if prog == nil {
 		prog = &Progress{}
 	}
-	w := &walker{ctx: ctx, dev: fsx.StatOf(fi).Dev, seen: map[inode]struct{}{}, prog: prog}
+	w := &walker{ctx: ctx, dev: fsx.Usage(root, fi).Dev, seen: map[inode]struct{}{}, prog: prog}
 	d := w.walk(root, filepath.Base(root), 0)
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -104,7 +104,7 @@ func (w *walker) walk(path, name string, depth int) *Dir {
 			if err != nil {
 				continue
 			}
-			w.addFile(d, fi)
+			w.addFile(d, filepath.Join(path, fi.Name()), fi)
 		}
 		if err != nil {
 			if err != io.EOF && len(ents) == 0 && d.Files == 0 && len(subs) == 0 {
@@ -127,7 +127,7 @@ func (w *walker) walk(path, name string, depth int) *Dir {
 		if err != nil || !fi.IsDir() {
 			continue
 		}
-		if fsx.StatOf(fi).Dev != w.dev {
+		if fsx.Usage(p, fi).Dev != w.dev {
 			continue
 		}
 		c := w.walk(p, s, depth+1)
@@ -150,8 +150,8 @@ func (w *walker) walk(path, name string, depth int) *Dir {
 	return d
 }
 
-func (w *walker) addFile(d *Dir, fi os.FileInfo) {
-	st := fsx.StatOf(fi)
+func (w *walker) addFile(d *Dir, path string, fi os.FileInfo) {
+	st := fsx.Usage(path, fi)
 	size := st.Alloc
 	if st.Nlink > 1 && fi.Mode().IsRegular() {
 		k := inode{st.Dev, st.Ino}
@@ -203,7 +203,7 @@ func (d *Dir) Find(rel string) *Dir {
 	if rel == "." || rel == "" {
 		return cur
 	}
-	for _, part := range strings.Split(rel, "/") {
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
 		var next *Dir
 		for _, c := range cur.Dirs {
 			if c.Name == part {
