@@ -1,0 +1,12 @@
+name: pick-probe
+on:
+  push:
+    branches: [claude/project-thread-ktegob]
+permissions: { contents: read }
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/probe/lang.sh
