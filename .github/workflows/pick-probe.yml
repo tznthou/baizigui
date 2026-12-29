@@ -12,9 +12,7 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: mkdir -p shots && go build -o /tmp/bz . && python3 build/pick-mac.py /tmp/bz shots
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: pick-mac, path: shots }
+      - run: sips -Z 1300 -s format jpeg -s formatOptions 55 shots/pick-mac.png --out s.jpg >/dev/null; echo B64BEGIN; base64 -b 4000 -i s.jpg; echo B64END
   windows:
     runs-on: windows-latest
     timeout-minutes: 10
@@ -26,6 +24,4 @@ jobs:
         with: { go-version-file: go.mod }
       - run: build/package-windows.sh
       - run: mkdir -p shots && python build/pick-windows.py "dist/windows/百子櫃.exe" shots
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: pick-windows, path: shots }
+      - run: powershell -NoProfile -Command "Add-Type -A System.Drawing;[Drawing.Image]::FromFile((Resolve-Path shots/pick-windows.png)).Save((Get-Location).Path+'\\s.jpg',[Drawing.Imaging.ImageFormat]::Jpeg)"; echo B64BEGIN; base64 -w 4000 s.jpg; echo B64END

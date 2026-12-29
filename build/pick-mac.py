@@ -24,7 +24,7 @@ def js(code):
 def windows():
     """畫面上的視窗，最前面的排第一個。"""
     return json.loads(js("ObjC.import('CoreGraphics');JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1,0)))"
-                         ".filter(w=>w.kCGWindowBounds.Height>200&&w.kCGWindowLayer<1000&&w.kCGWindowLayer>=0).map(w=>[w.kCGWindowOwnerName,w.kCGWindowLayer,w.kCGWindowOwnerPID]))"))
+                         ".filter(w=>w.kCGWindowBounds.Height>200&&w.kCGWindowLayer>=0&&w.kCGWindowOwnerName!=="Dock").map(w=>[w.kCGWindowOwnerName,w.kCGWindowLayer,w.kCGWindowOwnerPID]))"))
 
 
 def asking():

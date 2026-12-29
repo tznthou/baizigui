@@ -186,7 +186,7 @@ async function openFolder(path) {
   show('map');
 }
 // 用系統的選擇視窗挑，不用知道路徑怎麼寫
-async function pick() {
+async function chooseFolder() {
   const mine = ++turn, from = document.activeElement;
   if (!await takeOver() || mine !== turn) return;
   const r = await work('在跳出來的視窗裡選一個資料夾', async (s, job) => {
@@ -198,7 +198,7 @@ async function pick() {
   if (r) show(st.back);
   from.focus();
 }
-$('pick').onclick = $('pick-home').onclick = pick;
+$('pick').onclick = $('pick-home').onclick = chooseFolder;
 let live = null, slow = 0;
 function stopRefresh() { if (live) live.abort(); live = null; clearTimeout(slow); $('fresh').hidden = true; }
 async function refresh() {
