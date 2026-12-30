@@ -29,6 +29,7 @@ Sorting works offline with built-in rules. Connect an AI and it can also read me
 | Feature | What it does |
 |---------|--------------|
 | **Space map** | Bigger block, more disk used. Click a folder to go inside |
+| **Find by name** | Type a few letters to find files in the open folder and everything under it, then open one or go to where it lives |
 | **Drawers** | Proposes subfolders for the loose files at the top level of a folder |
 | **Gather across folders** | Tick some subfolders, say what belongs together, and the AI picks the matching files into one drawer |
 | **Look inside** | Let the AI read images and documents before sorting. By default only a model on your own computer sees them |
@@ -245,6 +246,7 @@ This is a 0.x version. Here is what has actually been run, and what hasn't.
 | Step-by-step AI setup with a real account and key | Not tried yet; the key page addresses come from each provider's docs |
 | How close the cost estimate is to a real bill | Not checked with a real AI yet; it is worked out from list prices and file counts |
 | Opening files from a proposal | Really opened with TextEdit on GitHub's Mac and Notepad on its Windows; other formats and apps have not been tried one by one |
+| Finding files by name | For 100,000 files: about 0.4 seconds on GitHub's Mac, 0.1 seconds on its Windows machine and 0.15 seconds on Linux. The 270,000 files in Program Files took 0.7 and 1.5 seconds in two runs |
 | Checking for a new version | Asked the real GitHub from Linux, Mac and Windows |
 | Real AI services | One user has sorted files with one and found it usable, but which service was not recorded. The providers have not been tried one by one; routine tests use simulated ones |
 | Looking inside HEIC, scanned PDFs, Pages files, and PDFs made by various apps | Not tried with real files yet |
@@ -252,11 +254,12 @@ This is a 0.x version. Here is what has actually been run, and what hasn't.
 ## Known Limits
 
 - If a file was replaced or re-saved after moving, undo leaves it in the drawer and lists it, because there is no telling whether it is still the original.
+- Finding looks at names only, never contents, and only in the folder you opened and below. Hidden files, app internals and other disks are skipped. It lists up to 200 matches.
 - An unfinished proposal lives in memory only, and only the latest one is kept. It is gone once the app quits, 90 seconds after you close the tab.
 - Up to 3,000 files at a time, 300 of them looked inside.
 - Suggested names can be wrong. Check dates and people's names taken from images. Encrypted PDFs are not read.
 - The interface is in Traditional Chinese only.
-- Installers, programs, web pages, archives and Office files that may carry macros (including the old `.doc`, `.xls` and `.ppt`) can't be opened from a proposal, only located, so you don't launch one by accident.
+- Installers, programs, web pages, archives and Office files that may carry macros (including the old `.doc`, `.xls` and `.ppt`) can't be opened from a proposal or a search, only located, so you don't launch one by accident.
 - The tab's own memory counts towards your browser.
 - Files made with Finder's Duplicate can share space on APFS, so deleting them may free less than shown.
 - On Windows, only JPEG, PNG and GIF get thumbnails. Hard links are counted more than once, so Windows system folders look larger than they are.
@@ -298,7 +301,7 @@ Set `BAIZIGUI_DATA` to keep settings and logs somewhere else.
 baizigui/
 ├── main.go               # startup, single instance, idle exit
 ├── internal/
-│   ├── scan/             # walks folders, measures space
+│   ├── scan/             # walks folders, measures space, finds names
 │   ├── plan/             # built-in rules, duplicate search
 │   ├── peek/             # Reads a small part of a file
 │   ├── ai/               # AI services

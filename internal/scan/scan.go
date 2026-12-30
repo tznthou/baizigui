@@ -145,6 +145,11 @@ func (d *Dir) sort() {
 	}
 }
 
+// away 是不必看的系統位置，裡面不是使用者的檔案。
+func away(p string) bool {
+	return p == "/System/Volumes" || p == "/proc" || p == "/dev" || p == "/sys"
+}
+
 // walk 讀一個資料夾和底下的全部。呼叫的人要先占住 run 的一格。在別的磁碟上時回傳 nil。
 func (w *walker) walk(path, name string, depth int, up *spot) *Dir {
 	d := &Dir{Name: name}
@@ -180,7 +185,7 @@ func (w *walker) walk(path, name string, depth int, up *spot) *Dir {
 			break
 		}
 		p := filepath.Join(path, s)
-		if p == "/System/Volumes" || p == "/proc" || p == "/dev" || p == "/sys" {
+		if away(p) {
 			continue
 		}
 		if i == len(subs)-1 { // 最後一個自己做，不用等別人

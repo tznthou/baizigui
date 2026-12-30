@@ -14,6 +14,7 @@
   <symbol id="i-off" viewBox="0 0 24 24"><path d="M12 4v8M7.5 6.8a7 7 0 1 0 9 0"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 18.5v-13h6l2 2.5h9v10.5z"/></symbol>
+  <symbol id="i-find" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="1"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
 </svg>
 
@@ -71,6 +72,7 @@
   <section id="v-map" class="view map" hidden>
     <div class="maphead">
       <ol id="crumbs" class="crumbs" aria-label="目前位置"></ol>
+      <div class="find"><svg aria-hidden="true"><use href="#i-find"/></svg><label for="find" class="sr">在這個資料夾裡找檔名</label><input id="find" autocomplete="off" spellcheck="false" placeholder="在這裡找檔名"><button type="button" id="find-x" class="tool" aria-label="清除搜尋" hidden><svg><use href="#i-x"/></svg></button></div>
       <div class="seg" id="seg" role="group" aria-label="顯示方式">
         <button id="as-map" aria-pressed="true">空間圖</button><button id="as-list" aria-pressed="false">清單</button>
       </div>
@@ -80,6 +82,11 @@
         <div id="tiles" class="tiles"></div>
         <div id="table" class="tablewrap" hidden></div>
         <p id="readout" class="readout"></p>
+        <div id="found" class="scope found" role="region" aria-labelledby="found-title" hidden>
+          <div class="scopehead"><h3 id="found-title" role="status"></h3><span id="found-note" class="muted"></span></div>
+          <ul id="hits" class="hits"></ul>
+          <p class="scopefoot">只找檔名和資料夾名稱，不看檔案內容，也不會送給 AI。</p>
+        </div>
         <div id="scope" class="scope" hidden>
           <div class="scopehead"><h3 id="scope-title">要一起看哪些資料夾？</h3><button type="button" id="scope-all" class="link">全選</button></div>
           <ul id="tree" class="tree" aria-labelledby="scope-title"></ul>

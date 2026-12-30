@@ -64,6 +64,7 @@ type Server struct {
 	plans map[string]*plan.Plan
 	draft draft
 	codes map[string]time.Time
+	finds []found             // 最近幾次找檔名的結果，見 find.go
 	seen  map[seenKey]ai.Seen // 看過的內容，只放記憶體，不寫進磁碟；拿著 heavy 才能用
 
 	picking sync.Mutex                   // 選擇視窗一次只開一個
@@ -79,6 +80,7 @@ type Server struct {
 
 	heavy   sync.Mutex // 掃描、提案、搬動一次只做一件
 	thumbs  chan struct{}
+	seeking chan struct{} // 同時找檔名的上限
 	prog    atomic.Pointer[progress]
 	viewers atomic.Int32
 	active  atomic.Int32
@@ -112,19 +114,20 @@ func New(opt Options) (*Server, error) {
 		return guard.Closed(dir, opt.Home)
 	}
 	s := &Server{
-		opt:    opt,
-		host:   fmt.Sprintf("127.0.0.1:%d", opt.Port),
-		mov:    m,
-		cfg:    loadConfig(filepath.Join(opt.DataDir, "config.json")),
-		plans:  map[string]*plan.Plan{},
-		codes:  map[string]time.Time{},
-		seen:   map[seenKey]ai.Seen{},
-		thumbs: make(chan struct{}, 2),
-		ask:    picker.Pick,
-		beat:   pickBeat,
-		latest: askApart,
-		launch: launch,
-		reveal: show,
+		opt:     opt,
+		host:    fmt.Sprintf("127.0.0.1:%d", opt.Port),
+		mov:     m,
+		cfg:     loadConfig(filepath.Join(opt.DataDir, "config.json")),
+		plans:   map[string]*plan.Plan{},
+		codes:   map[string]time.Time{},
+		seen:    map[seenKey]ai.Seen{},
+		thumbs:  make(chan struct{}, 2),
+		seeking: make(chan struct{}, 2),
+		ask:     picker.Pick,
+		beat:    pickBeat,
+		latest:  askApart,
+		launch:  launch,
+		reveal:  show,
 	}
 	s.last.Store(time.Now().UnixNano())
 	s.routes()
@@ -154,6 +157,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /api/state", s.state)
 	mux.HandleFunc("GET /api/progress", s.progress)
 	mux.HandleFunc("POST /api/scan", s.scan)
+	mux.HandleFunc("GET /api/find", s.find)
 	mux.HandleFunc("GET /api/map", s.viewMap)
 	mux.HandleFunc("POST /api/folders", s.folders)
 	mux.HandleFunc("POST /api/pick", s.pick)
@@ -913,14 +917,19 @@ func (s *Server) showPath(w http.ResponseWriter, r *http.Request) {
 	reply(w, map[string]bool{"ok": true})
 }
 
-// open 讓使用者搬之前先看看是什麼檔案。只認提案裡的編號，不收路徑。
+// open 讓使用者先看看是什麼檔案。只認提案或搜尋結果裡的編號，不收路徑。
 // 一般的文件、圖片和影音用預設的程式打開；其他的只顯示在哪裡，才不會按一下就執行到下載來的程式。
 func (s *Server) open(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Plan string
+		Find string
 		ID   int
 	}
 	if !read(w, r, &in) {
+		return
+	}
+	if in.Find != "" {
+		s.openFound(w, in.Find, in.ID)
 		return
 	}
 	p, it := s.item(in.Plan, strconv.Itoa(in.ID))
@@ -934,8 +943,13 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "檔案已經不在這裡了")
 		return
 	}
+	s.present(w, path, it.View)
+}
+
+// present 打開可以看的檔案，其他的只顯示在哪裡。
+func (s *Server) present(w http.ResponseWriter, path string, view bool) {
 	do, bad := s.launch, "打不開這個檔案，可能沒有能開它的程式"
-	if !it.View {
+	if !view {
 		do, bad = s.reveal, "沒辦法在檔案管理員裡顯示這個檔案"
 	}
 	if err := do(path); err != nil {

@@ -188,6 +188,7 @@ async function openFolder(path) {
   if (!m || !m.tiles) m = await work(`正在看「${vis(name)}」`, (s, job) => api('scan', { path }, s, job), { calm: true, swap: true });
   if (!m || mine !== turn) return;
   st.root = m.path; st.stale = !!m.stale;
+  st.map = m; endFind(); // 重新打開就從頭看，不留著搬檔前的結果
   setMap(m);
   show('map');
 }
@@ -232,6 +233,7 @@ async function enter(path) {
   try {
     const m = await api('map?path=' + encodeURIComponent(path));
     if (mine !== turn || st.view !== 'map') return; // 等的時候已經點了別的
+    endFind();
     setMap(m); drawTiles();
   } catch (e) {
     if (mine !== turn || st.view !== 'map') return;
@@ -339,17 +341,84 @@ function drawTable() {
       el('td', {}, t.dir && !t.pkg && !t.lock ? el('button', { onclick: () => enter(t.path) }, t.name) : t.path && !t.lock ? el('button', { class: 'plain', title: `在${finder()}裡顯示`, onclick: () => reveal(t.path) }, label(t)) : label(t) + (t.lock ? '（沒有權限讀）' : '')),
       el('td', {}, t.dir ? '資料夾' : KINDS[t.kind]), el('td', { class: 'n' }, t.dir || t.rest ? num(t.files || 0) : ''), el('td', { class: 'n' }, size(t.size)))))));
 }
-function mode(list) {
-  $('as-map').setAttribute('aria-pressed', String(!list));
-  $('as-list').setAttribute('aria-pressed', String(list));
-  $('tiles').hidden = list; $('table').hidden = !list; $('readout').hidden = list;
-  drawTiles();
-}
-$('as-map').onclick = () => mode(false);
-$('as-list').onclick = () => mode(true);
+// 找到一半按這兩個，就是不找了，回去看
+$('as-map').onclick = () => { st.list = false; endFind(); };
+$('as-list').onclick = () => { st.list = true; endFind(); };
 let raf = 0;
 new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(drawTiles); }).observe($('tiles'));
 async function reveal(path) { try { await api('reveal', { path }); } catch (e) { toast(e.message); } }
+
+/* ---------- 找檔名 ---------- */
+// 在正在看的資料夾和底下找。每次都直接讀磁碟，不必先等索引，看到的也一定是現在的樣子。
+const hunt = { on: false, turn: 0, wait: 0, slow: 0, ctl: null };
+// 和伺服器比對時用同一套規則：不分大小寫、全形半形、台和臺
+const same = (t) => t.normalize('NFKC').toLowerCase().replaceAll('臺', '台');
+// 把相符的字標出來。一個字換算後長度可能會變（像 ﬁ 變成 fi），所以要記得每一段是從哪個字來的
+function lit(name, q) {
+  const chars = name.match(/\P{M}\p{M}*|\p{M}+/gu) || [], from = [], on = new Set(), out = [];
+  let flat = '';
+  chars.forEach((c, i) => { for (const x of same(c)) { flat += x; for (let k = 0; k < x.length; k++) from.push(i); } });
+  for (const w of same(q).split(/\s+/).filter(Boolean)) for (let i = flat.indexOf(w); i >= 0; i = flat.indexOf(w, i + 1)) for (let k = i; k < i + w.length; k++) on.add(from[k]);
+  for (let i = 0; i < chars.length;) {
+    let j = i;
+    while (j < chars.length && on.has(j) === on.has(i)) j++;
+    const t = chars.slice(i, j).join('');
+    out.push(on.has(i) ? el('mark', {}, t) : t);
+    i = j;
+  }
+  return out;
+}
+function halt() { hunt.turn++; clearTimeout(hunt.wait); clearTimeout(hunt.slow); if (hunt.ctl) hunt.ctl.abort(); hunt.ctl = null; }
+function endFind() {
+  halt();
+  hunt.on = false;
+  $('find').value = ''; $('find-x').hidden = true;
+  $('hits').replaceChildren();
+  if (st.map) drawScope();
+  drawTiles();
+}
+function hit(h, id, q) {
+  const parts = h.rel.split(st.info.sep), name = parts.pop(), open = h.dir && !h.pkg, base = st.map.path;
+  const go = (rel) => { endFind(); enter(join(base, rel)); };
+  const does = open ? '走進去' : h.view ? '打開' : '顯示位置';
+  return el('li', {}, open ? icon('i-folder') : el('i', { class: 'k-' + h.kind }),
+    el('div', {}, el('b', {}, ...lit(name, q)),
+      el('span', { class: 'where' }, open ? '資料夾，在' : `${h.pkg ? '套件' : KINDS[h.kind]}，在`, parts.length ? el('button', { class: 'link', 'aria-label': `走進 ${parts.join('／')}`, onclick: () => go(parts.join(st.info.sep)) }, parts.join('／')) : '這一層')),
+    el('span', { class: 'n' }, h.dir ? '' : size(h.size)),
+    el('button', { class: 'link', 'aria-label': `${does} ${name}`, title: open ? '' : h.view ? '用平常的程式打開' : `在${finder()}裡顯示，不會執行它`, onclick: async (e) => {
+      if (open) { go(h.rel); return; }
+      const b = e.currentTarget;
+      b.disabled = true;
+      try { await api('open', { find: id, id: h.id }); } catch (err) { toast(err.message); } finally { b.disabled = false; }
+    } }, does));
+}
+async function find() {
+  halt();
+  const q = $('find').value.trim(), mine = hunt.turn;
+  $('find-x').hidden = !$('find').value;
+  if (!q) { if (hunt.on) { const typed = $('find').value; endFind(); $('find').value = typed; } return; }
+  const face = (title, note) => { hunt.on = true; drawScope(); $('found-title').textContent = vis(title); $('found-note').textContent = note; };
+  hunt.ctl = new AbortController();
+  hunt.slow = setTimeout(() => { $('hits').replaceChildren(); face('正在找…', ''); }, 400);
+  try {
+    const r = await api(`find?path=${encodeURIComponent(st.map.path)}&q=${encodeURIComponent(q)}`, undefined, hunt.ctl.signal);
+    if (mine !== hunt.turn) return;
+    clearTimeout(hunt.slow);
+    face(r.total ? `找到 ${num(r.total)} 個` : `這裡沒有名稱含「${q}」的檔案或資料夾`,
+      [r.total > r.hits.length ? `先列出 ${num(r.hits.length)} 個，多打幾個字會更準。` : '', r.denied ? `有 ${num(r.denied)} 個資料夾沒有權限看。` : ''].join(''));
+    $('hits').replaceChildren(...(r.hits.length ? r.hits.map((h) => hit(h, r.id, q)) : [el('li', { class: 'none' }, '少打幾個字試試，或回到上一層再找。')]));
+    $('hits').scrollTop = 0;
+  } catch (e) {
+    if (mine !== hunt.turn) return;
+    clearTimeout(hunt.slow);
+    if (hunt.on) face('沒有找成', '');
+    toast(e.message);
+  }
+}
+$('find').oninput = (e) => { clearTimeout(hunt.wait); $('find-x').hidden = !$('find').value; if (!e.isComposing) hunt.wait = setTimeout(find, 150); };
+$('find').addEventListener('compositionend', () => { clearTimeout(hunt.wait); hunt.wait = setTimeout(find, 0); });
+$('find').onkeydown = (e) => { if (isEnter(e)) find(); else if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) endFind(); };
+$('find-x').onclick = () => { endFind(); $('find').focus(); };
 
 /* ---------- 跨資料夾彙整：挑範圍 ---------- */
 // st.scope 有值就是「連子資料夾一起彙整」。rows 是由上往下的資料夾，on 是勾起來的列。
@@ -369,13 +438,14 @@ async function openScope(picks) {
   drawScope();
   $(st.scope ? 'how-deep' : 'how-here').focus({ preventScroll: true });
 }
-$('how-deep').onchange = () => openScope();
+$('how-deep').onchange = () => { if (hunt.on) { endFind(); $('how-deep').checked = true; } openScope(); };
 $('how-here').onchange = () => { st.scope = null; drawScope(); drawTiles(); };
 function drawScope() {
-  const s = st.scope, m = st.map, list = $('as-list').getAttribute('aria-pressed') === 'true';
+  const s = st.scope, m = st.map, off = (list) => hunt.on || !!s || !!st.list !== list;
   $('how-deep').checked = !!s; $('how-here').checked = !s;
-  $('scope').hidden = !s; $('seg').hidden = !!s;
-  $('tiles').hidden = !!s || list; $('table').hidden = !!s || !list; $('readout').hidden = !!s || list;
+  $('found').hidden = !hunt.on; $('scope').hidden = !s || hunt.on; $('seg').hidden = !!s;
+  $('tiles').hidden = $('readout').hidden = off(false); $('table').hidden = off(true);
+  $('as-map').setAttribute('aria-pressed', String(!hunt.on && !st.list)); $('as-list').setAttribute('aria-pressed', String(!hunt.on && !!st.list));
   $('loose').hidden = !!s; $('use-ai-row').hidden = !!s; $('scope-sum').hidden = !s;
   $('pref-row').hidden = !!s; $('want-row').hidden = !s;
   $('ai-more').hidden = !s && !$('use-ai').checked;
@@ -392,7 +462,7 @@ function drawScope() {
   $('scope-all').hidden = !s.rows.some((r) => r.leaf);
   $('tree').replaceChildren(...(s.rows.length ? s.rows.map((r) => {
     const cls = `d${r.depth}${r.depth ? '' : ' first'}${r.own ? ' own' : ''}${r.lock ? ' lock' : ''}`;
-    if (r.lock) return el('li', { class: cls }, el('div', { class: 'check' }, lockIcon(), el('span', {}, `${r.name}（${r.lock}，不能選）`)));
+    if (r.lock) return el('li', { class: cls }, el('div', { class: 'check' }, icon('i-lock'), el('span', {}, `${r.name}（${r.lock}，不能選）`)));
     return el('li', { class: cls }, el('label', { class: 'check' }, el('input', { type: 'checkbox', value: String(r.i), 'aria-label': `${r.own && r.rel !== '.' ? r.rel + ' ' : ''}${r.name}，${num(r.files)} 個檔案`, onchange: (e) => {
       for (const x of r.leaf ? [r] : under(s.rows, r.i)) e.target.checked ? s.on.add(x.i) : s.on.delete(x.i);
       sumScope();
@@ -400,9 +470,9 @@ function drawScope() {
   }) : [el('li', { class: 'lock' }, el('div', { class: 'check' }, el('span', {}, '這裡沒有可以搬的檔案。')))]));
   sumScope();
 }
-function lockIcon() {
+function icon(id) {
   const ns = 'http://www.w3.org/2000/svg', v = document.createElementNS(ns, 'svg'), u = document.createElementNS(ns, 'use');
-  u.setAttribute('href', '#i-lock'); v.append(u); return v;
+  u.setAttribute('href', '#' + id); v.append(u); return v;
 }
 $('scope-all').onclick = () => {
   const s = st.scope, leaves = s.rows.filter((r) => r.leaf), all = s.on.size < leaves.length;

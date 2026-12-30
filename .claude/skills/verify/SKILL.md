@@ -7,10 +7,10 @@ description: 啟動百子櫃，用假資料夾實測。要確認改動在真的�
 T=$(mktemp -d ~/bz.XXXXXX); mkdir $T/shots; python3 build/e2e/fakeai.py & AI=$!
 run() { python3 build/e2e/seed.py $T/$1; URL=$(HOME=$T/$1 BAIZIGUI_DATA=$T/$1/data $T/bz -no-open -idle 1m)
   node build/e2e/$1.cjs "$URL" $T/$1 chromium $T/shots >$T/$1.log 2>&1; echo "$1 結束碼 $?"; }
-go build -o $T/bz . && { ( run e2e & run habits & run gather & run newbie & run easy & wait ); grep -h FAIL $T/*.log; }; kill $AI
+go build -o $T/bz . && { ( run e2e & run habits & run gather & run newbie & run easy & run find & wait ); grep -h FAIL $T/*.log; }; kill $AI
 python3 build/e2e/seed.py $T/my; echo "親手試：HOME=$T/my BAIZIGUI_DATA=$T/my/data $T/bz -no-open"
 ```
-五個結束碼都是 0 才算過。再看 `$T/shots` 的截圖，並執行最後印出的「親手試」指令，用 Playwright 打開網址操作這次的改動。網址只能用一次，再執行一次就有新的。做完刪掉 `$T`。
+六個結束碼都是 0 才算過。再看 `$T/shots` 的截圖，並執行最後印出的「親手試」指令，用 Playwright 打開網址操作這次的改動。網址只能用一次，再執行一次就有新的。做完刪掉 `$T`。
 - 假家目錄要放在 `~` 底下：Mac 的暫存資料夾算系統資料夾，會被擋。畫面包在執行檔裡，改完要重新 build；同一個 `BAIZIGUI_DATA` 還有舊服務在跑時，打開的仍是舊版。
 - 真的選擇資料夾視窗只有 Mac、Windows 有，這裡用的是假回覆。真的視窗用 `build/pick-mac.py`、`build/pick-windows.py` 測。Mac 從下載檔安裝到打開，由 GitHub 的測試機跑 `build/install-mac.sh`，不要在自己的電腦上跑。
 
