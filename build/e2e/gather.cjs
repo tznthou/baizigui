@@ -12,11 +12,13 @@ const errs=[];p.on('pageerror',e=>errs.push(e.message));const shot=n=>p.screensh
 const step=async(name,f)=>{try{await f()}catch(e){ok(false,name+'：'+e.message.split('\n')[0]);await shot('fail').catch(()=>{})}};
 const open=async(x='~/客戶資料')=>{await p.fill('#path',x);await p.press('#path','Enter');await p.waitForFunction(n=>st.map&&!document.querySelector('#v-map').hidden&&st.map.path.endsWith(n),x.split('/').pop())};
 const row=n=>p.locator('#tree li',{hasText:n}).first(),box=n=>row(n).locator('input'),deep=async()=>{await p.check('#how-deep');await p.waitForSelector('#scope:not([hidden])')};
-const plan=async()=>{await p.click('#do-plan');await p.waitForFunction(()=>!document.querySelector('#v-plan').hidden||!document.querySelector('#toast').hidden)};
+// 調整過提案再重新分，會先問要不要留著
+const sort=async()=>{await p.click('#do-plan');if(await p.isVisible('#d-again'))await p.click('#d-again [value=again]')};
+const plan=async()=>{await sort();await p.waitForFunction(()=>!document.querySelector('#v-plan').hidden||!document.querySelector('#toast').hidden)};
 const drawer=n=>p.locator(`.drawer[data-drawer="${n}"]`);
 const before=ls();let sent=[];
 await p.goto(process.argv[2]);await p.waitForSelector('#places button');
-await p.click('#open-settings');await p.selectOption('#s-provider','custom');await p.fill('#s-base','http://127.0.0.1:9911/v1');await p.fill('#s-model','fake-1');await p.uncheck('#s-motion');await p.click('#set button[type=submit]');await p.waitForSelector('#d-settings:not([open])',{state:'attached'});
+await p.click('#open-settings');await p.click('#s-own summary');await p.selectOption('#s-provider','custom');await p.fill('#s-base','http://127.0.0.1:9911/v1');await p.fill('#s-model','fake-1');await p.uncheck('#s-motion');await p.click('#set button[type=submit]');await p.waitForSelector('#d-settings:not([open])',{state:'attached'});
 p.on('request',r=>{if(r.url().endsWith('/api/plan'))sent.push(r.postDataJSON())});
 
 await step('挑範圍',async()=>{await open();ok(await p.isChecked('#how-here')&&await p.isHidden('#scope'),'預設還是只分這一層');
@@ -46,9 +48,9 @@ await step('改提案',async()=>{await p.locator('.file').first().locator('.idea
   await drawer('發票').click();await p.locator('.src',{hasText:'乙公司'}).locator('button').click();ok(await p.locator('.src',{hasText:'乙公司'}).count()===0&&(await drawer('發票').textContent()).includes('8 個'),'整個資料夾的不收');
   await p.locator('.file',{hasText:'2025-12'}).locator('.pic').dragTo(drawer(''));ok((await drawer('發票').textContent()).includes('7 個'),'拖回留在原地');
   await p.fill('.newname >> nth=0','a/b');await p.click('#apply');await p.waitForTimeout(300);ok(await p.isVisible('#v-plan'),'檔名不合格不會搬');await p.click('#toast-x').catch(()=>{});await p.fill('.newname >> nth=0','丙的發票');await p.press('.newname >> nth=0','Enter');
-  await p.click('#plan-back');ok(await p.isVisible('#scope')&&await box('甲公司').isChecked(),'回去改範圍，勾好的還在');await p.click('#do-plan');await p.waitForSelector('#v-plan:not([hidden])')});
+  await p.click('#plan-back');ok(await p.isVisible('#scope')&&await box('甲公司').isChecked(),'回去改範圍，勾好的還在');await sort();await p.waitForSelector('#v-plan:not([hidden])')});
 
-for(const [x,y] of [[1100,620],[800,600],[390,700]])await step(`${x}×${y}`,async()=>{await p.setViewportSize({width:x,height:y});await p.waitForTimeout(200);const wide=()=>p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);ok(await wide(),`${x}×${y} 提案不用左右捲`);await shot('plan-'+x);await p.click('#plan-back');ok(await wide(),`${x}×${y} 挑範圍不用左右捲`);await p.locator('#do-plan').scrollIntoViewIfNeeded();await shot('scope-'+x);ok(await p.evaluate(()=>document.querySelector('#tree').getBoundingClientRect().height>120),`${x}×${y} 清單還有空間`);await p.click('#do-plan');await p.waitForSelector('#v-plan:not([hidden])')});
+for(const [x,y] of [[1100,620],[800,600],[390,700]])await step(`${x}×${y}`,async()=>{await p.setViewportSize({width:x,height:y});await p.waitForTimeout(200);const wide=()=>p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);ok(await wide(),`${x}×${y} 提案不用左右捲`);await shot('plan-'+x);await p.click('#plan-back');ok(await wide(),`${x}×${y} 挑範圍不用左右捲`);await p.locator('#do-plan').scrollIntoViewIfNeeded();await shot('scope-'+x);ok(await p.evaluate(()=>document.querySelector('#tree').getBoundingClientRect().height>120),`${x}×${y} 清單還有空間`);await sort();await p.waitForSelector('#v-plan:not([hidden])')});
 await p.setViewportSize({width:1360,height:820});
 
 await step('搬和復原',async()=>{await p.click('#apply');await p.waitForSelector('#v-done:not([hidden])');await shot('done');const a=ls().split('\n');ok(await p.locator('#done-fail li').count()===0,'全部搬成功 '+await p.textContent('#done-fail'));

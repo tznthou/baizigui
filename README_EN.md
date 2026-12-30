@@ -85,12 +85,14 @@ The executable is not code-signed, so you may see "Windows protected your PC". C
 The app opens in your default browser. The interface is in Traditional Chinese, so here are the buttons to look for.
 
 1. Click 下載項目 (Downloads) on the left, or press 選擇資料夾 (choose a folder) for any other, to see what takes up space. No typing paths.
-2. Press 看看怎麼分 (suggest a sorting) and drag anything misplaced to another drawer.
+2. Press 看看怎麼分 (suggest a sorting) and drag anything misplaced to another drawer. You can leave halfway: going back to the map or reloading the page keeps your changes.
 3. Press 收進 N 個抽屜 (file into N drawers) at the bottom. Changed your mind? Press 全部復原 (undo all).
 
 ## Connect an AI
 
-Choose a service in settings and paste an API key. Without one, the built-in rules do the sorting.
+In settings, press 一步一步設定 (step-by-step setup). It walks you through choosing a service, getting a key and choosing a model, then has the AI sort one made-up file name and saves only if that works. To enter an address or model yourself, open 自己填 AI 的設定.
+
+Without an AI, the built-in rules do the sorting. Each proposal says who sorted it, and if the AI isn't set up or fails partway, the app tells you instead of passing the built-in result off as the AI's.
 
 | Service | Notes |
 |---------|-------|
@@ -232,12 +234,14 @@ This is a 0.x version. Here is what has actually been run, and what hasn't.
 | Real local model (Ollama 0.40 with Qwen3-VL 2B) | Full flow ran on Linux: reading images and text, suggesting names, sorting. Reading was accurate, sorting was poor |
 | Qwen3-VL 4B (the suggested model) | Only its sorting was tried on Linux, with 10 sample summaries; it has not read any files yet |
 | Gathering across folders: how well a real AI picks | Not tried yet, only a simulated one |
+| Step-by-step AI setup with a real account and key | Not tried yet; the key page addresses come from each provider's docs |
 | Real cloud AI services | Not tried yet, only simulated ones |
 | Looking inside HEIC, scanned PDFs, Pages files, and PDFs made by various apps | Not tried with real files yet |
 
 ## Known Limits
 
 - If a file was replaced or re-saved after moving, undo leaves it in the drawer and lists it, because there is no telling whether it is still the original.
+- An unfinished proposal lives in memory only, and only the latest one is kept. It is gone once the app quits, 90 seconds after you close the tab.
 - Up to 3,000 files at a time, 300 of them looked inside.
 - Suggested names can be wrong. Check dates and people's names taken from images. Encrypted PDFs are not read.
 - The interface is in Traditional Chinese only.

@@ -62,6 +62,7 @@ type Server struct {
 	shots []*shot // 看過的資料夾，見 shelf.go
 	sweep *time.Timer
 	plans map[string]*plan.Plan
+	draft draft
 	codes map[string]time.Time
 	seen  map[seenKey]ai.Seen // 看過的內容，只放記憶體，不寫進磁碟；拿著 heavy 才能用
 
@@ -135,6 +136,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.HandleFunc("GET /app.js", s.asset("app.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /flow.js", s.asset("flow.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /setup.js", s.asset("setup.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /app.css", s.asset("app.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) { reply(w, map[string]bool{"ok": true}) })
 	mux.HandleFunc("POST /api/launch", s.launch)
@@ -148,6 +150,8 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /api/pick", s.pick)
 	mux.HandleFunc("POST /api/plan", s.makePlan)
 	mux.HandleFunc("POST /api/clean", s.makeClean)
+	mux.HandleFunc("GET /api/draft", s.readDraft)
+	mux.HandleFunc("POST /api/draft", s.saveDraft)
 	mux.HandleFunc("POST /api/apply", s.apply)
 	mux.HandleFunc("POST /api/undo", s.undo)
 	mux.HandleFunc("GET /api/history", s.history)
@@ -181,7 +185,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// 畫面本身沒有任何個人資料，不用通行碼；資料都在 /api/ 後面。
 	switch r.URL.Path {
-	case "/", "/app.js", "/flow.js", "/app.css", "/api/enter":
+	case "/", "/app.js", "/flow.js", "/setup.js", "/app.css", "/api/enter":
 		s.mux.ServeHTTP(w, r)
 		return
 	}
@@ -367,7 +371,11 @@ func (s *Server) publicConfig() map[string]any {
 		if model == "" {
 			model = ai.DefaultModel[n]
 		}
-		profiles[n] = map[string]any{"baseURL": base, "model": model, "hasKey": p.Key != ""}
+		need := "" // 還缺什麼，畫面要在動手前就說
+		if err := ai.Ready(n, p); err != nil {
+			need = err.Error()
+		}
+		profiles[n] = map[string]any{"baseURL": base, "model": model, "hasKey": p.Key != "", "need": need}
 	}
 	return map[string]any{"useAI": s.cfg.UseAI, "still": s.cfg.Still, "provider": s.cfg.Provider, "preference": s.cfg.Preference, "want": s.cfg.Want, "profiles": profiles,
 		"peek": s.cfg.Peek, "peekModel": s.cfg.PeekModel, "peekTo": s.cfg.PeekTo}
@@ -576,13 +584,6 @@ func (s *Server) target(w http.ResponseWriter, raw string) (string, bool) {
 	return p, true
 }
 
-func (s *Server) keep(p *plan.Plan) {
-	p.ID = randomHex(8)
-	s.mu.Lock()
-	s.plans = map[string]*plan.Plan{p.ID: p} // 只留最新的一份
-	s.mu.Unlock()
-}
-
 // folders 列出可以一起彙整的子資料夾，讓使用者自己勾。
 func (s *Server) folders(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Path string }
@@ -674,10 +675,12 @@ func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		var pr ai.Provider
 		var u ai.Usage
+		by := cfg.Provider
 		if in.Peek {
 			// 看過內容的摘要會跟著問題送出，所以接下來分抽屜也交給同一個模型，不能換回別的服務。
 			eyes, vision, model, err := s.eyes(r.Context(), cfg)
 			if err == nil {
+				by = cmp.Or(cfg.PeekTo, ai.Ollama)
 				ctx, stop := context.WithCancel(r.Context())
 				pg.stop.Store(&stop)
 				pr = eyes
@@ -715,7 +718,7 @@ func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "已取消")
 			return
 		}
-		out["usage"] = u
+		out["usage"], out["by"] = u, ai.Titles[by] // 畫面要說清楚是誰分的
 		if err != nil {
 			out["aiError"] = explain(err)
 		}
@@ -732,7 +735,7 @@ func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	pg.flow.addItems(p.Items[told:])
-	s.keep(p)
+	s.keep(p, out)
 	reply(w, out)
 }
 
@@ -758,9 +761,10 @@ func (s *Server) makeClean(w http.ResponseWriter, r *http.Request) {
 	}
 	pg.flow.pileItems(p.Items)
 	pg.flow.addItems(p.Items)
-	s.keep(p)
+	out := map[string]any{"plan": p}
+	s.keep(p, out)
 	debug.FreeOSMemory()
-	reply(w, map[string]any{"plan": p})
+	reply(w, out)
 }
 
 func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
@@ -792,7 +796,7 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	res, err := s.mov.ApplyWatch(p, in.Moves, pg.flow.moved)
 	if res != nil {
 		s.mu.Lock()
-		delete(s.plans, in.Plan) // 同一份提案不能套用兩次
+		s.drop(in.Plan) // 同一份提案不能套用兩次
 		s.mu.Unlock()
 	}
 	if err != nil {

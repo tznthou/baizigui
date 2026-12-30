@@ -32,6 +32,8 @@
   </nav>
 </header>
 
+<div id="resume" class="resume" role="region" aria-label="還沒收的提案" hidden><p id="resume-text"></p><button id="resume-go" class="btn">回去看提案</button><button id="resume-drop" class="link">不要這份了</button></div>
+
 <main>
   <aside id="places" aria-label="常用資料夾"></aside>
 
@@ -90,6 +92,7 @@
           </fieldset>
           <p id="loose"></p>
           <label class="check" id="use-ai-row"><input type="checkbox" id="use-ai"><span>請 AI 判斷 <small id="ai-name"></small></span></label>
+          <div id="ai-need" class="need" hidden><p id="ai-need-text"></p><button type="button" id="ai-need-go" class="btn">一步一步設定</button></div>
           <div id="ai-more" hidden>
             <div id="pref-row"><label for="pref">整理偏好（可留空）</label>
               <textarea id="pref" rows="3" maxlength="1000" placeholder="例如：發票照年份分，課程講義放一起"></textarea></div>
@@ -114,6 +117,7 @@
       <div><h2 id="plan-title"></h2><p id="plan-sub" class="muted"></p></div>
       <div class="row"><button id="take-all" class="btn" hidden></button><button id="plan-back" class="btn">回空間圖</button></div>
     </div>
+    <div id="plan-ai" class="need wide" role="status" hidden><p><strong id="plan-ai-head"></strong><span id="plan-ai-why"></span></p><div class="row"><button id="plan-ai-set" class="btn">設定 AI</button><button id="plan-ai-again" class="btn">再請 AI 分一次</button></div></div>
     <p id="plan-note" class="note" hidden></p>
     <div class="planbody">
       <div id="cabinet" class="cabinet" role="group" aria-label="抽屜"></div>
@@ -142,6 +146,8 @@
     <div class="dhead"><h2 id="set-title">設定</h2><button type="button" class="tool" data-close aria-label="關閉設定"><svg><use href="#i-x"/></svg></button></div>
     <label class="check"><input type="checkbox" id="s-use"><span>整理時預設請 AI 判斷</span></label>
     <label class="check"><input type="checkbox" id="s-motion"><span>整理時播放檔案流動的動畫</span></label>
+    <div class="aistate"><p id="s-state"></p><button type="button" id="s-guide" class="btn">一步一步設定</button></div>
+    <details id="s-own"><summary>自己填 AI 的設定</summary><div class="own">
     <label for="s-provider">AI 服務</label>
     <select id="s-provider">
       <option value="anthropic">Anthropic（Claude）</option>
@@ -158,6 +164,7 @@
     <label class="check" id="s-clear-row"><input type="checkbox" id="s-clear"><span>刪除已存的金鑰</span></label>
     <label for="s-model" id="s-model-label">型號</label>
     <div class="row"><input id="s-model" autocomplete="off" spellcheck="false"><select id="s-model-pick" hidden></select><button type="button" id="s-list" class="btn">列出型號</button></div>
+    </div></details>
     <fieldset>
       <legend>看檔案內容時，給誰看</legend>
       <label class="check"><input type="radio" name="s-peek" id="s-peek-here" value="here"><span>只給這台電腦上的 Ollama 看，內容不會傳出去</span></label>
@@ -175,6 +182,44 @@
   </form>
 </dialog>
 
+<dialog id="d-ai" aria-labelledby="ai-title">
+  <form id="w-form" method="dialog">
+    <div class="dhead"><h2 id="ai-title">設定 AI</h2><button type="button" class="tool" data-close aria-label="關閉"><svg><use href="#i-x"/></svg></button></div>
+    <p id="w-step" class="muted"></p>
+    <div id="w1" class="wstep">
+      <h3 id="w1-title">請誰幫忙分？</h3>
+      <div id="w-list" class="wlist" role="radiogroup" aria-labelledby="w1-title"></div>
+      <button type="button" id="w-own" class="link">用別的服務，我自己填</button>
+    </div>
+    <div id="w2" class="wstep" hidden>
+      <h3 id="w2-title"></h3>
+      <a id="w-link" class="btn" target="_blank" rel="noopener noreferrer"></a>
+      <ol id="w-how"></ol>
+      <div id="w-key-row"><label for="w-key">貼上金鑰</label>
+        <input id="w-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="w-key-hint">
+        <p id="w-key-hint" class="muted">金鑰只存在這台電腦，沒有加密。別人拿到就能花你的錢，不要貼給別人。</p></div>
+    </div>
+    <div id="w3" class="wstep" hidden>
+      <h3>挑一個型號</h3>
+      <label for="w-model" class="sr">型號</label>
+      <select id="w-model"></select>
+      <p id="w-model-hint" class="muted"></p>
+    </div>
+    <div class="foot">
+      <p id="w-msg" class="muted" role="status"></p>
+      <div class="row end"><button type="button" id="w-skip" class="btn" hidden>先不用 AI</button><button type="button" id="w-back" class="btn" hidden>上一步</button><button type="submit" id="w-next" class="btn main">下一步</button></div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="d-again" aria-labelledby="again-title">
+  <form method="dialog">
+    <h2 id="again-title">調整過的提案還在</h2>
+    <p id="again-text"></p>
+    <div class="row end"><button value="again" class="btn">重新分一份</button><button value="back" class="btn main" autofocus>回去那份提案</button></div>
+  </form>
+</dialog>
+
 <dialog id="d-history" aria-labelledby="his-title">
   <div class="dhead"><h2 id="his-title">整理紀錄</h2><button type="button" class="tool" data-close aria-label="關閉紀錄"><svg><use href="#i-x"/></svg></button></div>
   <div id="his"></div>
@@ -182,5 +227,6 @@
 
 <script src="app.js" defer></script>
 <script src="flow.js" defer></script>
+<script src="setup.js" defer></script>
 </body>
 </html>

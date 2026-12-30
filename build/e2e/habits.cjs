@@ -13,7 +13,9 @@ const step=async(name,f)=>{if(process.env.ONLY&&!name.includes(process.env.ONLY)
 const shot=n=>p.screenshot({path:`${out}/h-${n}.png`});
 const visible=s=>p.evaluate(s=>{const e=document.querySelector(s);if(!e)return false;const r=e.getBoundingClientRect(),t=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!t&&(e===t||e.contains(t))},s);
 const open=async()=>{await p.fill('#path','~/Many');await p.press('#path','Enter');await p.waitForSelector('#do-plan:not([disabled])')};
-const settings=async()=>{await p.click('#open-settings');await p.waitForSelector('#d-settings[open]')};
+const settings=async()=>{await p.click('#open-settings');await p.waitForSelector('#d-settings[open]');if(!await p.isVisible('#s-provider'))await p.click('#s-own summary')};
+// 調整過提案再重新分，會先問要不要留著
+const sort=async()=>{await p.click('#do-plan');if(await p.isVisible('#d-again'))await p.click('#d-again [value=again]')};
 const save=async()=>{await p.click('#set button[type=submit]');await p.waitForSelector('#d-settings:not([open])',{state:'attached'})};
 await p.goto(process.argv[2]);await p.waitForSelector('#places button');
 
@@ -28,7 +30,7 @@ await step('不打路徑選資料夾',async()=>{
   answer={path:await p.evaluate(()=>st.info.places[0].path)};await p.click('#pick-home');await p.waitForSelector('#v-map:not([hidden])');ok(await p.evaluate(()=>st.map.path===st.info.places[0].path)&&await p.isHidden('#toast'),'選好就直接打開');
   answer={path:H+'/已經不見'};await p.click('#pick');await p.waitForSelector('#toast:not([hidden])');ok(await p.isVisible('#v-map')&&await p.evaluate(()=>st.map.path===st.info.places[0].path),'選到的資料夾打不開，留在原本的資料夾');ok(sent.path===await p.evaluate(()=>st.map.path),'從正在看的資料夾開始選');
   // 分到一半去選資料夾又取消，改好的提案要還在
-  await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');await p.click('.drawer.add');await p.fill('.trayhead input.name','我加的');await p.press('.trayhead input.name','Enter');answer={path:''};await p.click('#pick');await p.waitForSelector('#v-plan:not([hidden])');ok(await p.locator('.drawer[data-drawer="我加的"]').count()===1,'取消選擇後，改到一半的提案還在');
+  await sort();await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');await p.click('.drawer.add');await p.fill('.trayhead input.name','我加的');await p.press('.trayhead input.name','Enter');answer={path:''};await p.click('#pick');await p.waitForSelector('#v-plan:not([hidden])');ok(await p.locator('.drawer[data-drawer="我加的"]').count()===1,'取消選擇後，改到一半的提案還在');
   await p.unroute('**/api/pick')});
 
 await step('讀到一半改選別的',async()=>{const go=n=>p.click(`#places button[data-path$="${n}"]`),path=()=>p.evaluate(()=>st.map.path);
@@ -70,10 +72,10 @@ await step('切來切去',async()=>{const go=n=>p.click(`#places button[data-pat
   await p.waitForFunction(()=>!st.stale);await p.waitForTimeout(100);ok(await p.evaluate(()=>document.activeElement.dataset.name)===name,'背景更新後，焦點還在同一塊');
   await go('Desktop');await p.waitForFunction(()=>st.map.path.endsWith('Desktop'));await p.waitForTimeout(2200);await go('Downloads');await p.waitForSelector('.tile.dir');await p.click('.tile.dir');await p.waitForFunction(()=>st.map.path!==st.root);const at=await p.evaluate(()=>st.map.path);await p.waitForFunction(()=>!st.stale);ok(await p.evaluate(()=>st.map.path)===at,'更新到一半走進子資料夾，不會被拉回上層');
   // 更新到一半就去分抽屜
-  await go('Desktop');await p.waitForFunction(()=>st.map.path.endsWith('Desktop'));await p.waitForTimeout(2200);await go('Downloads');await p.waitForFunction(()=>st.map.path.endsWith('Downloads')&&st.stale);if(await p.isChecked('#use-ai'))await p.uncheck('#use-ai');await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');ok(await p.isHidden('#toast'),'更新到一半就能去分抽屜');await p.click('#plan-back');await p.waitForFunction(()=>!st.stale);await p.unroute('**/api/scan');await open()});
+  await go('Desktop');await p.waitForFunction(()=>st.map.path.endsWith('Desktop'));await p.waitForTimeout(2200);await go('Downloads');await p.waitForFunction(()=>st.map.path.endsWith('Downloads')&&st.stale);if(await p.isChecked('#use-ai'))await p.uncheck('#use-ai');await sort();await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');ok(await p.isHidden('#toast'),'更新到一半就能去分抽屜');await p.click('#plan-back');await p.waitForFunction(()=>!st.stale);await p.unroute('**/api/scan');await open()});
 
-await step('忙的時候',async()=>{if(!await p.isChecked('#use-ai'))await p.check('#use-ai');await p.uncheck('#use-peek');const w=p.click('#do-plan');await p.waitForSelector('#v-busy:not([hidden])');ok(await p.isDisabled('#open-history')&&await p.isDisabled('#places button')&&await p.isDisabled('#go button'),'忙的時候不能按的按鈕會變灰');await w;await p.click('#skip');await p.waitForSelector('#v-plan:not([hidden])');ok(await p.isEnabled('#open-history'),'忙完就恢復')});
-if(!process.env.ONLY){await p.click('#plan-back').catch(()=>{});await p.uncheck('#use-ai').catch(()=>{});await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');}
+await step('忙的時候',async()=>{if(!await p.isChecked('#use-ai'))await p.check('#use-ai');await p.uncheck('#use-peek');const w=sort();await p.waitForSelector('#v-busy:not([hidden])');ok(await p.isDisabled('#open-history')&&await p.isDisabled('#places button')&&await p.isDisabled('#go button'),'忙的時候不能按的按鈕會變灰');await w;await p.click('#skip');await p.waitForSelector('#v-plan:not([hidden])');ok(await p.isEnabled('#open-history'),'忙完就恢復')});
+if(!process.env.ONLY){await p.click('#plan-back').catch(()=>{});await p.uncheck('#use-ai').catch(()=>{});await sort();await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');}
 
 await step('很長的清單',async()=>{
   const big=await p.evaluate(()=>st.plan.items.reduce((m,i)=>(m[i.drawer]=(m[i.drawer]||0)+1,m),{}));const name=Object.entries(big).sort((a,b)=>b[1]-a[1])[0][0];await p.click(`.drawer[data-drawer="${name}"]`);
@@ -97,10 +99,10 @@ for(const [w,h] of [[1100,620],[800,600],[390,700]])await step(`${w}×${h}`,asyn
   if(w>900)ok(await p.evaluate(()=>document.querySelector('.files, #tray .empty').getBoundingClientRect().height>150),`${w}×${h} 檔案清單還有空間`);
   await p.locator('#plan-back').scrollIntoViewIfNeeded();await p.click('#plan-back');ok(await wide(),`${w}×${h} 空間圖不用左右捲`);await p.locator('#do-clean').scrollIntoViewIfNeeded();ok(await visible('#do-clean'),`${w}×${h} 捲得到「找找看」`);await shot('map-'+w);
   await p.locator('#open-settings').scrollIntoViewIfNeeded();await settings();ok(await visible('#d-settings [data-close]')&&await visible('#set button[type=submit]'),`${w}×${h} 設定的關閉和儲存都看得到`);await shot('set-'+w);await p.keyboard.press('Escape');
-  await p.locator('#do-plan').scrollIntoViewIfNeeded();await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])')});
+  await p.locator('#do-plan').scrollIntoViewIfNeeded();await sort();await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])')});
 await p.setViewportSize({width:1000,height:480});
 
-await step('很多筆紀錄',async()=>{for(let i=0;i<9;i++){await p.click('#apply');await p.waitForSelector('#v-done:not([hidden])',{timeout:15000});await p.click('#done-undo');await p.waitForFunction(()=>document.querySelector('#done-title').textContent.includes('原位'),null,{timeout:15000});await open();await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])')}
+await step('很多筆紀錄',async()=>{for(let i=0;i<9;i++){await p.click('#apply');await p.waitForSelector('#v-done:not([hidden])',{timeout:15000});await p.click('#done-undo');await p.waitForFunction(()=>document.querySelector('#done-title').textContent.includes('原位'),null,{timeout:15000});await open();await sort();await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])')}
   await p.click('#open-history');await p.waitForSelector('#d-history[open]');ok(await p.evaluate(()=>{const d=document.querySelector('#d-history');d.scrollTop=9999;return d.scrollTop>0}),'紀錄很多時可以往下捲');ok(await visible('#d-history [data-close]'),'紀錄捲到底也看得到關閉鈕');await shot('history');await p.keyboard.press('Escape')});
 await step('更早的紀錄',async()=>{
   // 直接放 35 筆去年的紀錄，最早那筆真的有檔案可以復原
@@ -112,7 +114,7 @@ await step('更早的紀錄',async()=>{
   while(await p.locator('#his-more').count()){const n=await p.locator('.his').count();await p.click('#his-more');await p.waitForFunction(n=>document.querySelectorAll('.his').length>n,n)}
   await p.locator('.his').last().locator('button').click();await p.waitForSelector('#v-done:not([hidden])',{timeout:15000});ok(fs.existsSync(H+'/Old/最早.txt')&&!fs.existsSync(H+'/Old/文件'),'最早的那一筆也能復原')});
 
-await step('程式專案不能當抽屜',async()=>{await p.setViewportSize({width:1360,height:820});await p.fill('#path','~/Downloads');await p.press('#path','Enter');await p.waitForSelector('#do-plan:not([disabled])');await p.waitForFunction(()=>st.map.path.endsWith('Downloads'));await p.uncheck('#use-ai');await p.click('#do-plan');await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');
+await step('程式專案不能當抽屜',async()=>{await p.setViewportSize({width:1360,height:820});await p.fill('#path','~/Downloads');await p.press('#path','Enter');await p.waitForSelector('#do-plan:not([disabled])');await p.waitForFunction(()=>st.map.path.endsWith('Downloads'));await p.uncheck('#use-ai');await sort();await p.click('#skip',{timeout:3000}).catch(()=>{});await p.waitForSelector('#v-plan:not([hidden])');
   await p.locator('#cabinet .drawer:not([data-drawer=""]):not(.add)').first().click();const was=await p.inputValue('.trayhead input.name');await p.fill('.trayhead input.name','My-App');await p.press('.trayhead input.name','Enter');await p.waitForSelector('#toast:not([hidden])');ok((await p.textContent('#toast-text')).includes('不能放東西進去')&&await p.locator('.drawer[data-drawer="my-app"]').count()===0,'抽屜改成程式專案的名稱會被擋');await shot('shut');
   ok(!(await p.locator('.trayhead select option').allTextContents()).includes('my-app'),'移到的清單裡沒有程式專案');await p.fill('.trayhead input.name',was);await p.press('.trayhead input.name','Enter')});
 ok(errs.length===0,'沒有程式錯誤 '+errs.join('|'));await b.close()})().catch(e=>{console.error('FAIL',e.message);process.exit(1)});
