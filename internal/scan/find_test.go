@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"baizigui/internal/fsx"
 )
 
 func rels(t *testing.T, root, q string) []string {
@@ -104,6 +106,23 @@ func TestFindStaysInside(t *testing.T) {
 	}
 	if got := rels(t, d, "繞圈"); len(got) != 1 {
 		t.Errorf("繞圈的捷徑只該出現一次：%v", got)
+	}
+}
+
+// 子資料夾掛的是另一顆磁碟時不進去，和算空間的範圍一樣。
+func TestFindOneDisk(t *testing.T) {
+	d := t.TempDir()
+	put(t, filepath.Join(d, "目標.txt"), 1)
+	fi, err := os.Stat(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	here := fsx.Usage(d, fi).Dev
+	for dev, want := range map[uint64]int64{here: 1, here + 1: 0} {
+		f := &finder{ctx: context.Background(), words: []string{"目標"}, dev: dev, run: make(chan struct{}, 1)}
+		if err := f.walk(d, ""); err != nil || f.Total != want {
+			t.Errorf("磁碟相同 %v：找到 %d 個，應該是 %d（%v）", dev == here, f.Total, want, err)
+		}
 	}
 }
 

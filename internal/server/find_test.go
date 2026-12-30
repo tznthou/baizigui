@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 type findOut struct {
@@ -116,6 +118,26 @@ func TestFindOpen(t *testing.T) {
 	}
 	if len(s.finds) != findKeep {
 		t.Errorf("留了 %d 份", len(s.finds))
+	}
+}
+
+func TestFindQueues(t *testing.T) {
+	s, home := start(t)
+	put(t, filepath.Join(home, "目標.txt"), "x")
+	for range cap(s.seeking) {
+		s.seeking <- struct{}{}
+	}
+	ctx, stop := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer stop()
+	u := "/api/find?q=" + url.QueryEscape("目標") + "&path=" + url.QueryEscape(home)
+	if b := call(s, "GET", u, nil, func(r *http.Request) { *r = *r.WithContext(ctx) }).Body.String(); b != "" {
+		t.Error("前面的還沒找完就插隊：" + b)
+	}
+	<-s.seeking
+	for range 2 * cap(s.seeking) { // 做完要把位置讓出來
+		if _, o := seek(t, s, home, "目標"); o.Total != 1 {
+			t.Fatal("有空位了卻找不到")
+		}
 	}
 }
 
