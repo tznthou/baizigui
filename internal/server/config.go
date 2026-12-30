@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"baizigui/internal/ai"
 )
@@ -21,6 +22,11 @@ type Config struct {
 	Peek       bool                  `json:"peek"`                // 上次有沒有請 AI 看內容
 	PeekModel  string                `json:"peekModel,omitempty"` // 看內容用的本機型號
 	PeekTo     string                `json:"peekTo,omitempty"`    // 使用者同意把內容傳給哪個服務；空字串表示只給本機
+
+	NoNews  bool      `json:"noNews,omitempty"` // 有新版時不要提醒，也不主動去問
+	Latest  string    `json:"latest,omitempty"` // 上次問到的最新版號
+	AskedAt time.Time `json:"askedAt,omitzero"` // 上次問到的時間
+	Skip    string    `json:"skip,omitempty"`   // 這一版不用再提醒
 }
 
 func loadConfig(path string) Config {

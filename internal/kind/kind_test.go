@@ -34,3 +34,18 @@ func TestIsPackage與Partial(t *testing.T) {
 		t.Error("安裝檔判斷不對")
 	}
 }
+
+// 會執行程式、帶巨集或打開後會跑網頁程式的，不能從百子櫃直接打開。
+func TestViewable(t *testing.T) {
+	for _, n := range []string{"a.PDF", "b.jpeg", "c.docx", "d.mov", "e.f.txt"} {
+		if !Viewable(n) {
+			t.Error("可以打開", n)
+		}
+	}
+	for _, n := range []string{"a.exe", "a.msi", "a.dmg", "a.pkg", "a.app", "a.command", "a.sh", "a.bat", "a.cmd", "a.ps1", "a.vbs", "a.js", "a.jar", "a.scr", "a.com", "a.hta", "a.lnk", "a.url", "a.webloc",
+		"a.html", "a.htm", "a.svg", "a.xlsm", "a.docm", "a.pptm", "a.doc", "a.xls", "a.ppt", "a.iso", "a.zip", "a.workflow", "a.terminal", "a.reg", "a.py", "a.pdf.exe", "a.pdf ", "a.pdf.", "pdf", ".pdf.exe", ""} {
+		if Viewable(n) {
+			t.Error("不能打開", n)
+		}
+	}
+}

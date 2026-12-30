@@ -9,7 +9,7 @@ trap '[ -f "$WORK/data/run.json" ] && kill "$(json pid)"; rm -rf "$WORK"' EXIT
 json() { python3 -c "import json;print(json.load(open('$WORK/data/run.json'))['$1'])"; }
 api() { curl -sS -X "$1" -H "X-Baizi-Token: $(json token)" -H 'Content-Type: application/json' ${3:+-d "$3"} "http://127.0.0.1:$(json port)/api/$2"; }
 get() { python3 -c "import json,sys;d=json.load(sys.stdin);print($1)"; }
-check() { if [ "$1" = "$2" ]; then echo "ok   $3"; else echo "FAIL $3：得到 $1，應該是 $2"; exit 1; fi; }
+check() { [ $# = 3 ] || { echo "FAIL 測試寫錯，check 收到 $# 個參數：$*"; exit 1; }; if [ "$1" = "$2" ]; then echo "ok   $3"; else echo "FAIL $3：得到 $1，應該是 $2"; exit 1; fi; }
 
 D="$WORK/Downloads"; mkdir -p "$D/photos"
 cp build/icon.png "$D/照片 1.png"; cp build/icon.png "$D/照片 2.png"
@@ -22,6 +22,18 @@ ID=$(get "d['plan']['id']" <<<"$P")
 IMG=$(get "[i['id'] for i in d['plan']['items'] if i['kind']=='image'][0]" <<<"$P")
 curl -sS -o "$WORK/thumb" -w '%{content_type}\n' -H "X-Baizi-Token: $(json token)" "http://127.0.0.1:$(json port)/api/thumb?plan=$ID&id=$IMG" | tee "$WORK/type"
 [ "$(uname)" = Darwin ] && check "$(cat "$WORK/type")" image/png "Quick Look 縮圖"
+if [ "$(uname)" = Darwin ]; then
+  TXT=$(get "[i['id'] for i in d['plan']['items'] if i['name']=='筆記.txt'][0]" <<<"$P")
+  check "$(pgrep -x TextEdit || true)" "" "文字編輯原本沒開著"
+  # Mac 內建的 bash 3.2 會把 "$(… "{a,b}")" 裡的大括號展開成好幾個字，所以先存成變數
+  BODY="{\"plan\":\"$ID\",\"id\":$TXT}"
+  check "$(api POST open "$BODY")" '{"ok":true}' "從提案打開檔案"
+  for _ in $(seq 1 40); do pgrep -x TextEdit >/dev/null && break; sleep 0.25; done
+  check "$(pgrep -x TextEdit >/dev/null && echo 有)" 有 "文字編輯打開了"
+  pkill -x TextEdit || true
+  check "$(api POST reveal "{\"path\":\"$D/x.unknown\"}")" '{"ok":true}' "在 Finder 顯示"
+fi
+check "$(api POST update '{"now":true}' | get "d['latest'].count('.')")" 2 "真的問得到最新版"
 MOVES=$(get "json.dumps([{'id':i['id'],'drawer':'PHOTOS' if i['kind']=='image' else i['drawer']} for i in d['plan']['items'] if i['drawer']])" <<<"$P")
 R=$(api POST apply "{\"plan\":\"$ID\",\"moves\":$MOVES}")
 check "$(get "d['moved']" <<<"$R")" 4 "搬進抽屜"

@@ -34,6 +34,8 @@
 
 <div id="resume" class="resume" role="region" aria-label="還沒收的提案" hidden><p id="resume-text"></p><button id="resume-go" class="btn">回去看提案</button><button id="resume-drop" class="link">不要這份了</button></div>
 
+<div id="newer" class="resume" role="region" aria-label="有新版" hidden><p id="newer-text"></p><a id="newer-go" class="btn" target="_blank" rel="noopener noreferrer">到下載頁</a><button id="newer-drop" class="link">這一版不用再提醒</button></div>
+
 <main>
   <aside id="places" aria-label="常用資料夾"></aside>
 
@@ -41,8 +43,13 @@
     <div class="cabinet deco" aria-hidden="true"></div>
     <div class="intro">
       <h2>先挑一個資料夾打開</h2>
-      <p>你會看到空間被誰占走，再決定要不要幫散落的檔案分抽屜。搬動前都會先給你看，搬完也能整批復原。這個程式不會刪除任何檔案。</p>
       <div class="row start"><button id="pick-home" class="btn main"><svg aria-hidden="true"><use href="#i-folder"/></svg>選擇資料夾</button><span>或從左邊挑常用的資料夾</span></div>
+      <ol class="steps">
+        <li><b>看空間被誰占走</b>色塊越大占越多。這一步只看，不會動到檔案。</li>
+        <li><b>看看怎麼分</b>百子櫃提議每個檔案進哪個抽屜，抽屜就是資料夾。不對就拖到別格，也可以打開檔案確認。</li>
+        <li><b>你同意才搬</b>不滿意可以整批復原。百子櫃不會刪除任何檔案。</li>
+      </ol>
+      <div class="homeai"><p id="home-ai"></p><button type="button" id="home-ai-go" class="btn"></button></div>
     </div>
   </section>
 
@@ -93,6 +100,7 @@
           <p id="loose"></p>
           <label class="check" id="use-ai-row"><input type="checkbox" id="use-ai"><span>請 AI 判斷 <small id="ai-name"></small></span></label>
           <div id="ai-need" class="need" hidden><p id="ai-need-text"></p><button type="button" id="ai-need-go" class="btn">一步一步設定</button></div>
+          <p id="cost" class="cost" hidden><span id="cost-text"></span> <a id="cost-link" target="_blank" rel="noopener noreferrer">看價目表</a></p>
           <div id="ai-more" hidden>
             <div id="pref-row"><label for="pref">整理偏好（可留空）</label>
               <textarea id="pref" rows="3" maxlength="1000" placeholder="例如：發票照年份分，課程講義放一起"></textarea></div>
@@ -134,7 +142,7 @@
       <h2 id="done-title"></h2>
       <p id="done-sub"></p>
       <div id="done-fail"></div>
-      <div class="row"><button id="done-undo" class="btn">全部復原</button><button id="done-map" class="btn main">看整理後的樣子</button></div>
+      <div class="row"><button id="done-undo" class="btn">全部復原</button><button id="done-hold" class="btn" hidden></button><button id="done-map" class="btn main">看整理後的樣子</button></div>
     </div>
   </section>
 </main>
@@ -174,6 +182,11 @@
         <p class="muted">型號要先在 Ollama 下載好。看得懂圖片的型號才能看照片和掃描檔。</p>
       </div>
       <label class="check"><input type="radio" name="s-peek" id="s-peek-out" value="out"><span id="s-peek-out-text"></span></label>
+    </fieldset>
+    <fieldset class="about">
+      <legend>版本</legend>
+      <div class="row"><p id="s-version" role="status"></p><a id="s-newer" class="btn" target="_blank" rel="noopener noreferrer" hidden>到下載頁</a><button type="button" id="s-check" class="btn">看看有沒有新版</button></div>
+      <label class="check"><input type="checkbox" id="s-tell"><span>有新版時提醒我 <small>打開百子櫃時問 GitHub，一天最多一次，不會送出你的資料</small></span></label>
     </fieldset>
     <div class="foot">
       <p id="s-msg" class="muted" role="status"></p>

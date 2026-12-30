@@ -71,6 +71,12 @@ type Server struct {
 	ask     func(ctx context.Context, start string) (string, error)
 	beat    time.Duration
 
+	asking sync.Mutex // 問有沒有新版，一次只問一個；asked 也由它保護
+	asked  bool
+	latest func(ctx context.Context, url string) (string, error)
+	launch func(path string) error // 用預設的程式打開檔案
+	reveal func(path string) error // 在 Finder 或檔案總管裡選取
+
 	heavy   sync.Mutex // 掃描、提案、搬動一次只做一件
 	thumbs  chan struct{}
 	prog    atomic.Pointer[progress]
@@ -116,6 +122,9 @@ func New(opt Options) (*Server, error) {
 		thumbs: make(chan struct{}, 2),
 		ask:    picker.Pick,
 		beat:   pickBeat,
+		latest: askLatest,
+		launch: launch,
+		reveal: show,
 	}
 	s.last.Store(time.Now().UnixNano())
 	s.routes()
@@ -139,7 +148,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /setup.js", s.asset("setup.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /app.css", s.asset("app.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) { reply(w, map[string]bool{"ok": true}) })
-	mux.HandleFunc("POST /api/launch", s.launch)
+	mux.HandleFunc("POST /api/launch", s.newEntry)
 	mux.HandleFunc("POST /api/enter", s.enter)
 	mux.HandleFunc("GET /api/alive", s.alive)
 	mux.HandleFunc("GET /api/state", s.state)
@@ -156,7 +165,9 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /api/undo", s.undo)
 	mux.HandleFunc("GET /api/history", s.history)
 	mux.HandleFunc("GET /api/thumb", s.thumb)
-	mux.HandleFunc("POST /api/reveal", s.reveal)
+	mux.HandleFunc("POST /api/reveal", s.showPath)
+	mux.HandleFunc("POST /api/open", s.open)
+	mux.HandleFunc("POST /api/update", s.update)
 	mux.HandleFunc("POST /api/settings", s.settings)
 	mux.HandleFunc("POST /api/models", s.models)
 	mux.HandleFunc("POST /api/test", s.testAI)
@@ -210,8 +221,8 @@ func (s *Server) authed(r *http.Request) bool {
 	return same(r.Header.Get("X-Baizi-Token"), s.opt.Token)
 }
 
-// launch 換一張只能用一次、60 秒內有效的入場券，長期通行碼就不必出現在網址裡。
-func (s *Server) launch(w http.ResponseWriter, r *http.Request) {
+// newEntry 換一張只能用一次、60 秒內有效的入場券，長期通行碼就不必出現在網址裡。
+func (s *Server) newEntry(w http.ResponseWriter, r *http.Request) {
 	reply(w, map[string]string{"url": s.EntryURL()})
 }
 
@@ -378,7 +389,7 @@ func (s *Server) publicConfig() map[string]any {
 		profiles[n] = map[string]any{"baseURL": base, "model": model, "hasKey": p.Key != "", "need": need}
 	}
 	return map[string]any{"useAI": s.cfg.UseAI, "still": s.cfg.Still, "provider": s.cfg.Provider, "preference": s.cfg.Preference, "want": s.cfg.Want, "profiles": profiles,
-		"peek": s.cfg.Peek, "peekModel": s.cfg.PeekModel, "peekTo": s.cfg.PeekTo}
+		"peek": s.cfg.Peek, "peekModel": s.cfg.PeekModel, "peekTo": s.cfg.PeekTo, "noNews": s.cfg.NoNews}
 }
 
 // begin 開始一件重工作。剛按取消時，上一件可能還在收尾，所以先等一下再說不行。
@@ -718,7 +729,8 @@ func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "已取消")
 			return
 		}
-		out["usage"], out["by"] = u, ai.Titles[by] // 畫面要說清楚是誰分的
+		out["usage"], out["by"] = u, ai.Titles[by]                                         // 畫面要說清楚是誰分的
+		out["who"], out["model"] = by, cmp.Or(cfg.Profiles[by].Model, ai.DefaultModel[by]) // 換算花了多少錢
 		if err != nil {
 			out["aiError"] = explain(err)
 		}
@@ -838,15 +850,15 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 	reply(w, map[string]any{"batches": h, "more": more})
 }
 
-func (s *Server) item(r *http.Request) (*plan.Plan, *plan.Item) {
+func (s *Server) item(id, item string) (*plan.Plan, *plan.Item) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := s.plans[r.URL.Query().Get("plan")]
+	p := s.plans[id]
 	if p == nil {
 		return nil, nil
 	}
 	for _, it := range p.Items {
-		if fmt.Sprint(it.ID) == r.URL.Query().Get("id") {
+		if strconv.Itoa(it.ID) == item {
 			return p, it
 		}
 	}
@@ -854,7 +866,7 @@ func (s *Server) item(r *http.Request) (*plan.Plan, *plan.Item) {
 }
 
 func (s *Server) thumb(w http.ResponseWriter, r *http.Request) {
-	p, it := s.item(r)
+	p, it := s.item(r.URL.Query().Get("plan"), r.URL.Query().Get("id"))
 	if it == nil {
 		http.NotFound(w, r)
 		return
@@ -881,7 +893,7 @@ func (s *Server) thumb(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
-func (s *Server) reveal(w http.ResponseWriter, r *http.Request) {
+func (s *Server) showPath(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Path string }
 	if !read(w, r, &in) {
 		return
@@ -894,8 +906,40 @@ func (s *Server) reveal(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "檔案已經不在這裡了")
 		return
 	}
-	if err := show(in.Path); err != nil {
+	if err := s.reveal(in.Path); err != nil {
 		fail(w, http.StatusInternalServerError, "沒辦法在檔案管理員裡顯示這個檔案")
+		return
+	}
+	reply(w, map[string]bool{"ok": true})
+}
+
+// open 讓使用者搬之前先看看是什麼檔案。只認提案裡的編號，不收路徑。
+// 一般的文件、圖片和影音用預設的程式打開；其他的只顯示在哪裡，才不會按一下就執行到下載來的程式。
+func (s *Server) open(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Plan string
+		ID   int
+	}
+	if !read(w, r, &in) {
+		return
+	}
+	p, it := s.item(in.Plan, strconv.Itoa(in.ID))
+	if it == nil {
+		fail(w, http.StatusConflict, "這份提案已經過期，請重新產生")
+		return
+	}
+	path := filepath.Join(p.Root, it.Rel)
+	// 提案之後可能被換成捷徑，那就不是使用者看到的那個檔案了
+	if fi, err := os.Lstat(path); err != nil || !fsx.Regular(path, fi) {
+		fail(w, http.StatusBadRequest, "檔案已經不在這裡了")
+		return
+	}
+	do, bad := s.launch, "打不開這個檔案，可能沒有能開它的程式"
+	if !it.View {
+		do, bad = s.reveal, "沒辦法在檔案管理員裡顯示這個檔案"
+	}
+	if err := do(path); err != nil {
+		fail(w, http.StatusInternalServerError, bad)
 		return
 	}
 	reply(w, map[string]bool{"ok": true})
@@ -912,6 +956,8 @@ type settingsIn struct {
 
 	PeekOut   bool // 把內容傳給上面選的服務
 	PeekModel string
+
+	NoNews bool
 
 	Others []settingsIn // 同一次打開設定時，也改過的其他服務
 }
@@ -961,7 +1007,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 		others[o.Provider] = q
 	}
 	maps.Copy(s.cfg.Profiles, others)
-	s.cfg.UseAI, s.cfg.Still, s.cfg.Provider = in.UseAI, in.Still, in.Provider
+	s.cfg.UseAI, s.cfg.Still, s.cfg.Provider, s.cfg.NoNews = in.UseAI, in.Still, in.Provider, in.NoNews
 	s.cfg.Profiles[in.Provider] = p
 	s.cfg.PeekModel, s.cfg.PeekTo = strings.TrimSpace(in.PeekModel), ""
 	if in.PeekOut {

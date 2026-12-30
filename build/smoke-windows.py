@@ -1,5 +1,5 @@
 """對打包好的 Windows 執行檔做一輪真的操作。整理用假的資料夾，不碰使用者的檔案。"""
-import ctypes, json, os, shutil, subprocess, sys, time, urllib.request
+import ctypes, json, os, re, shutil, subprocess, sys, time, urllib.request
 
 exe = os.path.abspath(sys.argv[1])
 work = os.path.join(os.environ["USERPROFILE"], "baizigui-smoke")
@@ -54,6 +54,19 @@ check(json.load(open(run))["pid"], pid, "再點一次沿用同一個服務")
 
 check(api("POST", "scan", {"path": f'"{d}"'})["loose"], 4, "掃描（貼上帶引號的路徑）")
 p = api("POST", "plan", {"path": d})["plan"]
+# 真的用預設的程式打開，記事本要跑起來
+note = next(i for i in p["items"] if i["name"] == "筆記.txt")
+seen = lambda: "notepad" in subprocess.run(["tasklist"], capture_output=True, text=True, errors="replace").stdout.lower()
+before = seen()
+check(api("POST", "open", {"plan": p["id"], "id": note["id"]}), {"ok": True}, "從提案打開檔案")
+for _ in range(40):
+    if seen():
+        break
+    time.sleep(0.25)
+check((before, seen()), (False, True), "記事本打開了")
+subprocess.run(["taskkill", "/im", "notepad.exe", "/f"], capture_output=True)
+u = api("POST", "update", {"now": True})
+check(re.fullmatch(r"\d+\.\d+\.\d+", u["latest"]) is not None, True, f"真的問得到最新版（{u['latest']}）")
 # 用不分享的方式開著一個檔案，模擬 Word、Acrobat 正在編輯。
 k = ctypes.windll.kernel32
 k.CreateFileW.restype = ctypes.c_void_p
