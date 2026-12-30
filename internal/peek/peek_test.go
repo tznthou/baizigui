@@ -11,9 +11,12 @@ import (
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"golang.org/x/text/encoding/traditionalchinese"
 
@@ -113,7 +116,10 @@ func Test密碼和金鑰不看(t *testing.T) {
 		}
 	}
 	long := strings.Repeat("前言", 100)
-	for _, body := range []string{"-----BEGIN OPENSSH PRIVATE KEY-----\nabc", long + "\nAKIAABCDEFGHIJKLMNOP 說明文字", "token=ghp_abcdefghijklmnopqrstuvwxyz0123456789"} {
+	x := strings.Repeat("Ab1", 30)
+	for _, body := range []string{"-----BEGIN OPENSSH PRIVATE KEY-----\nabc", long + "\nAKIAABCDEFGHIJKLMNOP 說明文字", "token=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+		"記一下 github_pat_" + x, "記一下 AIza" + x[:35], "記一下 GOCSPX-" + x[:28], "記一下 sk_live_" + x[:24], "記一下 rk_live_" + x[:24], "記一下 glpat-" + x[:20], "記一下 npm_" + x[:36], "記一下 hf_" + x[:34],
+		"記一下 SG." + x[:22] + "." + x[:43], "記一下 123456789:AA" + x[:33], "記一下 ASIAABCDEFGHIJKLMNOP", "記一下 eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abc", "記一下 postgres://admin:hunter2@db.example.com/x"} {
 		for _, n := range []string{"筆記.txt", "a.key", "無副檔名"} {
 			if _, err := see(t, n, []byte(body), true, shot); !errors.Is(err, ErrPrivate) {
 				t.Errorf("%s %q：%v", n, body[:10], err)
@@ -361,6 +367,74 @@ func FuzzPDF(f *testing.F) {
 			t.Fatal("太久")
 		}
 	})
+}
+
+func utf16le(s string) string {
+	var b []byte
+	for _, u := range utf16.Encode([]rune(s)) {
+		b = append(b, byte(u), byte(u>>8))
+	}
+	return string(b)
+}
+
+// 舊格式的文件只交畫面，畫面上一樣看得到密碼。
+func Test舊格式的文件寫著密碼也不看(t *testing.T) {
+	shot := func(context.Context, string) ([]byte, string, error) { return []byte("圖"), "image/png", nil }
+	junk := "\xd0\xcf\x11\xe0\x00\x01\xff\xfe\x02"
+	for _, c := range []struct {
+		name, data string
+		private    bool
+	}{
+		{"a.rtf", `{\rtf1\ansi 銀行\par Password: hunter2\par}`, true},
+		{"a.rtf", `{\rtf1\ansi\ansicpg950 \'b1\'4b\'bdX\u-230?hunter2}`, true},  // 密碼：，Big5
+		{"a.rtf", `{\rtf1\ansi\uc1 \u23494?\u30908?\u-230?{\b hunter2}}`, true}, // 密碼：，Unicode
+		{"a.rtf", `{\rtf1\ansi 會議記錄\par \u20027?\u25345?\u20154?}`, false},
+		{"a.doc", junk + "My notes. Password: hunter2" + junk, true},
+		{"a.doc", junk + utf16le("銀行的密碼：hunter2") + junk, true},
+		{"a.doc", junk + "\x00" + utf16le("銀行的密碼：hunter2") + junk, true}, // 沒對齊
+		{"a.doc", junk + utf16le("會議記錄：主持人說明時程") + junk, false},
+		{"a.doc", junk + "pwd\x00\x0112" + junk, false}, // 圖片裡湊巧的字
+		{"a.xls", junk + "\x02\x00\x01" + utf16le("帳號") + "\x02\x00\x01" + utf16le("密碼") + "\x08\x00\x00abcdefgh", true},
+		{"a.ppt", junk + utf16le("第三季業績") + junk, false},
+	} {
+		s, err := see(t, c.name, []byte(c.data), true, shot)
+		if errors.Is(err, ErrPrivate) != c.private || !c.private && string(s.Image) != "圖" {
+			t.Errorf("%s %q：%q %v", c.name, c.data, s.Image, err)
+		}
+	}
+}
+
+// 記憶體是一次要到的，不能只看時間。
+func Test惡意檔案不會吃光記憶體(t *testing.T) {
+	many := func(s string) []byte {
+		return []byte("trailer<</Root 1 0 R>>1 0 obj" + strings.Repeat(s, (8<<20)/len(s)))
+	}
+	var list bytes.Buffer
+	z := zip.NewWriter(&list)
+	for i := range 200000 {
+		if _, err := z.CreateHeader(&zip.FileHeader{Name: strconv.Itoa(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = z.Close()
+	for name, f := range map[string]func(){
+		"很長的陣列":   func() { pdfText(context.Background(), bytes.Replace(many("1 a "), []byte("obj"), []byte("obj["), 1)) },
+		"很長的字典":   func() { pdfText(context.Background(), bytes.Replace(many("/a[]"), []byte("obj"), []byte("obj<<"), 1)) },
+		"很多 Root": func() { pdfText(context.Background(), many("/Root 1 0 R ")) },
+		"壓縮檔的目錄": func() {
+			if unzip(bytes.NewReader(list.Bytes()), int64(list.Len())) != nil {
+				t.Error("目錄太大應該不收")
+			}
+		},
+	} {
+		var a, b runtime.MemStats
+		runtime.ReadMemStats(&a)
+		f()
+		runtime.ReadMemStats(&b)
+		if n := (b.TotalAlloc - a.TotalAlloc) >> 20; n > 64 {
+			t.Errorf("%s 前後要了 %d MB", name, n)
+		}
+	}
 }
 
 func Test內文寫著密碼就不看(t *testing.T) {

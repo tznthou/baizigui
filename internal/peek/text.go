@@ -5,10 +5,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
 	"image"
 	"io"
+	"math"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -94,14 +97,107 @@ func tidy(s string) string {
 	return string(out)
 }
 
-const maxXML = 4 << 20 // 解壓縮後最多讀多少，免得碰到壓縮炸彈
+const (
+	maxXML  = 4 << 20   // 解壓縮後最多讀多少，免得碰到壓縮炸彈
+	maxZip  = 256 << 20 // 再大的文件不看
+	maxList = 4 << 20   // 壓縮檔的目錄最多讀多少；正常的文件只有幾 KB，刻意做的可以有上百萬筆
+)
+
+// meter 數著讀了多少，超過就當作讀不到。
+type meter struct {
+	io.ReaderAt
+	left int64
+}
+
+func (m *meter) ReadAt(p []byte, off int64) (int, error) {
+	if m.left -= int64(len(p)); m.left < 0 {
+		return 0, errors.New("讀太多了")
+	}
+	return m.ReaderAt.ReadAt(p, off)
+}
+
+// unzip 打開壓縮檔。整份目錄會放進記憶體，所以目錄太大的不收，回傳 nil。
+func unzip(r io.ReaderAt, size int64) *zip.Reader {
+	if size > maxZip {
+		return nil
+	}
+	m := &meter{r, maxList}
+	z, err := zip.NewReader(m, size)
+	if err != nil {
+		return nil
+	}
+	m.left = math.MaxInt64 // 內容另外有上限
+	return z
+}
+
+var (
+	rtfCode = regexp.MustCompile(`\\u(-?\d{1,5}) ?(?:\\'[0-9a-fA-F]{2}|\?)?|((?:\\'[0-9a-fA-F]{2}[@-\[\]-z|~]?)+)|\\[a-z]+-?\d* ?|[{}\r\n]`)
+	rtfHex  = regexp.MustCompile(`\\'([0-9a-fA-F]{2})`)
+)
+
+// rtfText 去掉 RTF 的排版指令，中文字碼換回文字。不求完整，用來找有沒有寫密碼。
+func rtfText(b []byte) string {
+	return rtfCode.ReplaceAllStringFunc(string(b), func(s string) string {
+		switch {
+		case strings.HasPrefix(s, `\u`) && len(s) > 2 && (s[2] == '-' || s[2] >= '0' && s[2] <= '9'):
+			n, _ := strconv.Atoi(number.FindString(s))
+			if s[2] == '-' {
+				n = 65536 - n
+			}
+			return string(rune(n))
+		case strings.HasPrefix(s, `\'`):
+			raw := rtfHex.ReplaceAllStringFunc(s, func(h string) string {
+				n, _ := strconv.ParseUint(h[2:], 16, 8)
+				return string([]byte{byte(n)})
+			})
+			t, _ := traditionalchinese.Big5.NewDecoder().String(raw)
+			return t
+		case strings.HasPrefix(s, `\par`), strings.HasPrefix(s, `\line`), strings.HasPrefix(s, `\cell`), strings.HasPrefix(s, `\tab`):
+			return "\n"
+		}
+		return ""
+	})
+}
+
+// oldSecret 判斷舊格式的文件裡有沒有寫著密碼。舊 Office 檔的文字是單位元組或 UTF-16，散在檔案各處，
+// 而且不一定從偶數位置開始，所以每種都試一次。
+func oldSecret(b []byte, ext string) bool {
+	if ext == ".rtf" {
+		return secret(rtfText(b))
+	}
+	// 圖片之類的內容當成文字看，會湊出零星的「pwd」，所以太短的片段不算。
+	runs := slices.DeleteFunc(strings.Split(printable(string(b)), "\n"), func(s string) bool { return len(s) < 6 })
+	if secret(strings.Join(runs, "\n")) {
+		return true
+	}
+	for i := range min(2, len(b)) {
+		u := make([]rune, 0, len(b)/2)
+		for k := i; k+1 < len(b); k += 2 {
+			u = append(u, rune(b[k])|rune(b[k+1])<<8)
+		}
+		if secret(printable(string(u))) {
+			return true
+		}
+	}
+	return false
+}
+
+// printable 把看不懂的字元換成換行，不相干的片段才不會接在一起。
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || r == 0x100 || !unicode.IsPrint(r) { // 0x100 是 xls 夾在每格文字前面的記號
+			return '\n'
+		}
+		return r
+	}, s)
+}
 
 var number = regexp.MustCompile(`\d+`)
 
 // office 讀出 Office、OpenDocument 和 EPUB 裡的文字。它們都是包著 XML 的壓縮檔。
 func office(ctx context.Context, r io.ReaderAt, size int64, ext string) string {
-	z, err := zip.NewReader(r, size)
-	if err != nil {
+	z := unzip(r, size)
+	if z == nil {
 		return ""
 	}
 	var parts []*zip.File
@@ -185,8 +281,8 @@ func xmlText(ctx context.Context, r io.Reader, want map[string]bool, b *strings.
 
 // preview 取出 Pages、Numbers、Keynote 存檔時附的預覽圖。
 func preview(r io.ReaderAt, size int64) []byte {
-	z, err := zip.NewReader(r, size)
-	if err != nil {
+	z := unzip(r, size)
+	if z == nil {
 		return nil
 	}
 	for _, f := range z.File {

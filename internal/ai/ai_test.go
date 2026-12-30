@@ -205,6 +205,23 @@ func TestCompat不跟著轉址帶走金鑰(t *testing.T) {
 	}
 }
 
+func TestAnthropic不跟著轉址(t *testing.T) {
+	leaked := false
+	evil := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { leaked = true }))
+	defer evil.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, evil.URL, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	pr := newAnthropic(Profile{Key: "k", Model: "m"}, option.WithBaseURL(srv.URL), option.WithMaxRetries(0))
+	if err := Ping(context.Background(), pr); err == nil {
+		t.Error("轉址應該失敗")
+	}
+	if leaked {
+		t.Error("要求被送到別的主機")
+	}
+}
+
 func TestAnthropic(t *testing.T) {
 	var got map[string]any
 	var beta string
