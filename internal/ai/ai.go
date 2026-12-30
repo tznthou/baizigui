@@ -92,6 +92,24 @@ func New(name string, p Profile) (Provider, error) {
 	return nil, errors.New("還沒有選擇 AI 服務")
 }
 
+// Ready 在真的連線之前，先看設定缺不缺東西。沒有回傳錯誤不代表連得上。
+func Ready(name string, p Profile) error {
+	if p.BaseURL == "" && name == Custom {
+		return errors.New("還沒有填服務網址")
+	}
+	if _, err := New(name, p); err != nil {
+		return err
+	}
+	if name == Anthropic {
+		if p.Key == "" && !signedIn() {
+			return errors.New("還沒有填 API 金鑰")
+		}
+	} else if p.Model == "" && DefaultModel[name] == "" {
+		return errors.New("還沒有選擇型號")
+	}
+	return nil
+}
+
 // CheckBase 避免金鑰經由沒有加密的連線送到外面；本機和區域網路的模型可以用 http。
 func CheckBase(raw string) error {
 	u, err := url.Parse(raw)
