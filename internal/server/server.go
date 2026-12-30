@@ -73,7 +73,7 @@ type Server struct {
 
 	asking sync.Mutex // 問有沒有新版，一次只問一個；asked 也由它保護
 	asked  bool
-	latest func(ctx context.Context, url string) (string, error)
+	latest func(ctx context.Context) (string, error)
 	launch func(path string) error // 用預設的程式打開檔案
 	reveal func(path string) error // 在 Finder 或檔案總管裡選取
 
@@ -122,7 +122,7 @@ func New(opt Options) (*Server, error) {
 		thumbs: make(chan struct{}, 2),
 		ask:    picker.Pick,
 		beat:   pickBeat,
-		latest: askLatest,
+		latest: askApart,
 		launch: launch,
 		reveal: show,
 	}

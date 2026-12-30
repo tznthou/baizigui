@@ -38,10 +38,20 @@ func main() {
 	noOpen := flag.Bool("no-open", false, "不要自動開瀏覽器，只印出網址")
 	idle := flag.Duration("idle", 90*time.Second, "畫面關閉多久後自動結束")
 	pick := flag.String("pick", "", "從這個位置開始選資料夾，印出選到的路徑（App 內部使用）")
+	latest := flag.Bool("latest", false, "問 GitHub 最新的版號並印出來（App 內部使用）")
 	showVersion := flag.Bool("version", false, "顯示版本")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("百子櫃", version)
+		return
+	}
+	if *latest {
+		v, err := server.AskLatest()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(v)
 		return
 	}
 	if *pick != "" {

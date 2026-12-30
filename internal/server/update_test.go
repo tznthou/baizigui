@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -56,6 +57,37 @@ func Test只認自己的下載頁(t *testing.T) {
 	}
 }
 
+// 問新版時會再開一個自己，在測試裡「自己」就是這支測試程式。
+func TestMain(m *testing.M) {
+	if a := os.Getenv("BAIZI_FAKE_LATEST"); a != "" && len(os.Args) == 2 && os.Args[1] == "-latest" {
+		if a == "卡住" {
+			time.Sleep(time.Minute)
+		}
+		if a == "失敗" {
+			os.Exit(1)
+		}
+		fmt.Println(a)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func Test另開程式去問(t *testing.T) {
+	for a, want := range map[string]string{"0.8.0": "0.8.0", "失敗": "", "v0.8.0": "", "0.8.0 x": "", "0.8.0\n0.9.0": "", "<img src=x>": ""} {
+		t.Setenv("BAIZI_FAKE_LATEST", a)
+		if v, err := askApart(context.Background()); v != want || (err == nil) != (want != "") {
+			t.Errorf("%q：%q %v", a, v, err)
+		}
+	}
+	t.Setenv("BAIZI_FAKE_LATEST", "卡住")
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	begin := time.Now()
+	if _, err := askApart(ctx); err == nil || time.Since(begin) > 5*time.Second {
+		t.Errorf("要跟著取消：%v，等了 %v", err, time.Since(begin))
+	}
+}
+
 func Test比版號(t *testing.T) {
 	for _, c := range []struct {
 		a, b string
@@ -74,11 +106,8 @@ func Test提醒新版(t *testing.T) {
 	n, answer := 0, "0.8.0"
 	auto := map[string]any{} // 畫面打開時自己來問
 	var broken error
-	s.latest = func(_ context.Context, url string) (string, error) {
+	s.latest = func(context.Context) (string, error) {
 		n++
-		if url != "https://github.com/tznthou/baizigui/releases/latest" {
-			t.Error(url)
-		}
 		return answer, broken
 	}
 	ask := func(body map[string]any) map[string]any { return decode(t, call(s, "POST", "/api/update", body, nil)) }
@@ -147,7 +176,7 @@ func Test提醒新版(t *testing.T) {
 func Test同時問只連一次(t *testing.T) {
 	s, _ := start(t)
 	n := 0
-	s.latest = func(context.Context, string) (string, error) {
+	s.latest = func(context.Context) (string, error) {
 		n++
 		time.Sleep(20 * time.Millisecond)
 		return "0.8.0", nil
