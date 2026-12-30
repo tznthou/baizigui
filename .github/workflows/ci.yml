@@ -123,7 +123,8 @@ jobs:
   mac:
     needs: version
     if: needs.version.outputs.pack == 'true' && inputs.platform != 'windows'
-    runs-on: ${{ inputs.mac_runner || 'macos-latest' }}
+    # 發布時用 Intel：Apple 晶片的機器常排不到，發布會停住。Apple 晶片在合併新版號前手動跑過
+    runs-on: ${{ inputs.mac_runner || 'macos-15-intel' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
