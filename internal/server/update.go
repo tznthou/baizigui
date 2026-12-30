@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -18,7 +20,34 @@ const (
 )
 
 // GitHub 把 latest 轉到最新一版的頁面，網址結尾就是版號。只收這個樣子的網址，其他一律當作沒問到。
-var reTag = regexp.MustCompile(`^` + regexp.QuoteMeta(releases) + `tag/v(\d{1,4}\.\d{1,4}\.\d{1,4})$`)
+var (
+	reTag     = regexp.MustCompile(`^` + regexp.QuoteMeta(releases) + `tag/v(\d{1,4}\.\d{1,4}\.\d{1,4})$`)
+	reVersion = regexp.MustCompile(`^\d{1,4}\.\d{1,4}\.\d{1,4}$`)
+)
+
+// askApart 再開一個自己去問，問完就結束。加密連線會讓系統載入好幾 MB 的東西，留在背景服務裡就還不回去了。
+func askApart(ctx context.Context) (string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, askWithin+2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, self, "-latest")
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	v := strings.TrimSpace(string(out))
+	if !reVersion.MatchString(v) {
+		return "", errors.New("看不懂回覆")
+	}
+	return v, nil
+}
+
+// AskLatest 問 GitHub 最新的版號。
+func AskLatest() (string, error) { return askLatest(context.Background(), releases+"latest") }
 
 // askLatest 問最新的版號。只看轉到哪裡，不跟過去、不下載，也不送出這台電腦的任何資料。
 func askLatest(ctx context.Context, url string) (string, error) {
@@ -28,9 +57,7 @@ func askLatest(ctx context.Context, url string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// 用完就關，不留著連線占記憶體
-	c := &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DisableKeepAlives: true},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := c.Do(req)
 	if err != nil {
 		return "", err
@@ -80,8 +107,7 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request) {
 	since := time.Since(cfg.AskedAt)
 	if in.Now || !cfg.NoNews && in.Skip == "" && !s.asked && (since < 0 || since >= askEvery) {
 		s.asked = true // 沒連上也不一直重試，下次打開再問
-		v, err := s.latest(r.Context(), releases+"latest")
-		s.tidy() // 加密連線用掉的記憶體，之後用不到了
+		v, err := s.latest(r.Context())
 		if err != nil {
 			if in.Now {
 				fail(w, http.StatusBadGateway, "現在問不到有沒有新版，請檢查網路，或直接到下載頁看。")
