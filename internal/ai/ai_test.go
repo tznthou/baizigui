@@ -279,6 +279,47 @@ func TestAnthropic沒有登入(t *testing.T) {
 	}
 }
 
+func TestReady(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("ANTHROPIC_CONFIG_DIR", home)
+	for _, k := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID"} {
+		t.Setenv(k, "")
+		_ = os.Unsetenv(k)
+	}
+	for _, c := range []struct {
+		n    string
+		p    Profile
+		want string
+	}{
+		{Anthropic, Profile{}, "金鑰"}, {Anthropic, Profile{Key: "k"}, ""},
+		{OpenAI, Profile{Model: "m"}, "金鑰"}, {OpenAI, Profile{Key: "k"}, "型號"}, {OpenAI, Profile{Key: "k", Model: "m"}, ""},
+		{DeepSeek, Profile{Key: "k"}, ""}, {Ollama, Profile{}, "型號"}, {Ollama, Profile{Model: "m"}, ""},
+		{Custom, Profile{Model: "m"}, "服務網址"}, {Custom, Profile{BaseURL: "http://1.2.3.4", Model: "m"}, "https"}, {Custom, Profile{BaseURL: "https://x.example", Model: "m"}, ""},
+		{"x", Profile{}, "AI 服務"},
+	} {
+		if err := Ready(c.n, c.p); (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s %+v：得到 %v，要有 %q", c.n, c.p, err, c.want)
+		}
+	}
+	// 用登入的方式也算設好
+	for _, k := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID"} {
+		t.Setenv(k, "x")
+		if err := Ready(Anthropic, Profile{}); err != nil {
+			t.Errorf("有 %s 還說 %v", k, err)
+		}
+		_ = os.Unsetenv(k)
+	}
+	if err := os.MkdirAll(filepath.Join(home, "configs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "configs", "default.json"), []byte(`{"authentication":{"type":"user_oauth"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Ready(Anthropic, Profile{}); err != nil {
+		t.Errorf("ant auth login 過還說 %v", err)
+	}
+}
+
 func TestNew缺設定(t *testing.T) {
 	for _, c := range []struct {
 		n string

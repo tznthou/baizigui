@@ -182,6 +182,9 @@ func Test看內容只交給本機(t *testing.T) {
 	if m["usage"].(map[string]any)["in"] != 30.0 {
 		t.Errorf("用量要把看內容的也算進去：%v", m["usage"])
 	}
+	if m["by"] != "Ollama" {
+		t.Errorf("內容給本機看，也是本機分的，要說是誰分的：%v", m["by"])
+	}
 	if !s.cfg.Peek {
 		t.Error("要記住這次有看內容")
 	}

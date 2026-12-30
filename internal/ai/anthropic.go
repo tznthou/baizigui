@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/config"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
@@ -29,6 +30,18 @@ func newAnthropic(p Profile, extra ...option.RequestOption) *anthropicProvider {
 	}
 	// 沒填金鑰時由 SDK 自己找環境變數或 ant auth login 的登入。
 	return &anthropicProvider{client: anthropic.NewClient(append(opts, extra...)...), model: p.Model}
+}
+
+// signedIn 看環境變數或 ant auth login 有沒有留下登入。順序照 SDK 找登入的方式。
+// 分不清楚時當作有，讓使用者試了再說，不要把能用的擋掉。
+func signedIn() bool {
+	for _, k := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID"} {
+		if os.Getenv(k) != "" {
+			return true
+		}
+	}
+	_, err := config.LoadConfig()
+	return !errors.Is(err, os.ErrNotExist)
 }
 
 // 這些型號支援 server-side fallback：安全分類器誤擋時，由 API 改派其他模型回覆。
