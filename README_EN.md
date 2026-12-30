@@ -229,13 +229,15 @@ This is a 0.x version. Here is what has actually been run, and what hasn't.
 | The system window behind 選擇資料夾: opens in front, choose, cancel | Passed with the real window on GitHub's macOS and Windows Server machines |
 | Mac: allowing the app from Privacy & Security, without Terminal | Not tried yet; the steps follow Apple's guide |
 | Downloading a model from Ollama's own window, without a terminal | Not tried yet |
-| Intel Macs, everyday Windows 10 and 11 PCs | Not tried yet |
+| An everyday Windows 10 PC | Sorting files ran smoothly on 0.5.0, without AI |
+| An everyday Mac | 0.5.0 worked fine; which chip it has was not recorded |
+| An everyday Windows 11 PC | Not tried yet |
 | Real OneDrive cloud files, Controlled folder access, the SmartScreen prompt | Not tried yet |
 | Real local model (Ollama 0.40 with Qwen3-VL 2B) | Full flow ran on Linux: reading images and text, suggesting names, sorting. Reading was accurate, sorting was poor |
 | Qwen3-VL 4B (the suggested model) | Only its sorting was tried on Linux, with 10 sample summaries; it has not read any files yet |
 | Gathering across folders: how well a real AI picks | Not tried yet, only a simulated one |
 | Step-by-step AI setup with a real account and key | Not tried yet; the key page addresses come from each provider's docs |
-| Real cloud AI services | Not tried yet, only simulated ones |
+| Real AI services | One user has sorted files with one and found it usable, but which service was not recorded. The providers have not been tried one by one; routine tests use simulated ones |
 | Looking inside HEIC, scanned PDFs, Pages files, and PDFs made by various apps | Not tried with real files yet |
 
 ## Known Limits
