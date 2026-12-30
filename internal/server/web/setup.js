@@ -5,7 +5,7 @@ const Setup = (() => {
   // 金鑰頁面的網址 2026-12-30 對過各家文件
   const SERVICES = {
     anthropic: { name: 'Claude', by: 'Anthropic', tell: '檔名會傳給 Anthropic。要申請金鑰，照用量付費。', keys: 'https://platform.claude.com/keys/api-keys',
-      how: ['登入後按「Create key」，取個名字。先問要連到哪裡的話，選「Somewhere else」；「Scope」選一個工作區。', '金鑰只會顯示一次，複製起來貼到下面。', '還沒買過額度的話，要先在同一個網站買，金鑰才能用。'] },
+      how: ['登入後按「Create key」，取個名字。先問要連到哪裡的話，選「Somewhere else」；「Scope」選一個工作區。', '金鑰只會顯示一次，複製起來貼到下面。', '還沒買過額度的話，要先在同一個網站買，金鑰才能用。'], save: '想省錢，可以改成名稱裡有 sonnet 或 haiku 的。' },
     openai: { name: 'OpenAI', by: 'OpenAI', tell: '檔名會傳給 OpenAI。要申請金鑰，照用量付費。', keys: 'https://platform.openai.com/api-keys', best: /^gpt-(\d+(?:\.\d+)?)-(?:luna|mini)$/,
       how: ['登入後按「Create new secret key」。', '金鑰只會顯示一次，複製起來貼到下面。', '還沒儲值的話，要先在同一個網站儲值，金鑰才能用。ChatGPT 的月費不能抵。'] },
     gemini: { name: 'Google Gemini', by: 'Google', tell: '檔名會傳給 Google。要用 Google 帳號申請金鑰。', keys: 'https://aistudio.google.com/api-keys', best: /^gemini-(\d+(?:\.\d+)?)-flash$/,
@@ -67,7 +67,7 @@ const Setup = (() => {
       const pick = best(m);
       $('w-model').replaceChildren(...(pick ? [] : [el('option', { value: '' }, '請選一個')]), ...m.map((x) => el('option', { value: x }, x)));
       $('w-model').value = pick;
-      $('w-model-hint').textContent = local() ? '名稱裡有 cloud 的不是在這台電腦上跑，會把檔名傳出去。' : pick ? '已經先幫你選一個，不確定就用這個。型號越大越貴，分檔案用不到最大的。' : '型號越大越貴，分檔案用不到最大的。';
+      $('w-model-hint').textContent = local() ? '名稱裡有 cloud 的不是在這台電腦上跑，會把檔名傳出去。' : (pick ? '已經先幫你選一個，不確定就用這個。' : '') + (ours().save || '型號越大越貴，分檔案用不到最大的。');
       go(3); $('w-model').focus();
     } catch (e) {
       if (ok()) note(local() ? '連不上 Ollama。先確認它裝好了，而且打開著。' : full(e.message), true);
