@@ -246,7 +246,7 @@ This is a 0.x version. Here is what has actually been run, and what hasn't.
 | Step-by-step AI setup with a real account and key | Not tried yet; the key page addresses come from each provider's docs |
 | How close the cost estimate is to a real bill | Not checked with a real AI yet; it is worked out from list prices and file counts |
 | Opening files from a proposal | Really opened with TextEdit on GitHub's Mac and Notepad on its Windows; other formats and apps have not been tried one by one |
-| Finding files by name | Tried on Linux with 100,000 files, about 0.12 seconds per search. Speed on Mac and Windows has not been measured yet |
+| Finding files by name | On GitHub's Windows machine, about 0.06 seconds for 100,000 files and 0.7 seconds for the 270,000 in Program Files; about 0.15 seconds for 100,000 on Linux. Speed on Mac has not been measured yet |
 | Checking for a new version | Asked the real GitHub from Linux, Mac and Windows |
 | Real AI services | One user has sorted files with one and found it usable, but which service was not recorded. The providers have not been tried one by one; routine tests use simulated ones |
 | Looking inside HEIC, scanned PDFs, Pages files, and PDFs made by various apps | Not tried with real files yet |
