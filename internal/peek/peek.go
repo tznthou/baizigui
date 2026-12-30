@@ -22,6 +22,7 @@ const (
 	maxRunes = 1500             // 一個檔案最多給模型看多少字；開頭通常就夠判斷，也塞得進本機模型的上下文
 	enough   = 12               // 少於這個字數就當作沒有文字，改看畫面
 	maxPDF   = 32 << 20         // 再大的 PDF 要整份放進記憶體，不划算
+	maxOld   = 4 << 20          // 舊格式的文件，找密碼時最多讀多少
 	Side     = 640              // 給模型看的圖，長邊幾個像素
 	patience = 10 * time.Second // 一個檔案最多花多久讀文字，免得卡在刻意做壞的檔案上
 )
@@ -46,7 +47,10 @@ var (
 var (
 	privateExt  = regexp.MustCompile(`(?i)\.(pem|p12|pfx|ppk|kdbx?|jks|keystore|cer|crt|csr|asc|gpg|ovpn|env|agilekeychain|1pux|opvault|json|ya?ml|toml|plist|xml|ini|conf|cfg)$`)
 	privateName = regexp.MustCompile(`(?i)(密碼|金鑰|私鑰|助記詞|恢復碼|復原碼|備用碼|password|passwd|credential|secret|token|api.?key|private.?key|recovery.?(code|key)|seed.?phrase|backup.?code|^id_(rsa|dsa|ecdsa|ed25519))`)
-	privateBody = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY|\b(sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|xox[abprs]-[A-Za-z0-9-]{10,})`)
+	// 各家金鑰固定的開頭。最後兩個是登入憑證（JWT）和寫著密碼的連線網址。
+	privateBody = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY|\b(sk-[A-Za-z0-9_-]{20,}|A[KS]IA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}` +
+		`|AIza[A-Za-z0-9_-]{35}|GOCSPX-[A-Za-z0-9_-]{20,}|[rs]k_live_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|\d{8,10}:AA[A-Za-z0-9_-]{33}` +
+		`|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}|[a-z][a-z0-9+]{2,15}://[^\s/:@]{1,64}:[^\s/@]{1,128}@[^\s/])`)
 )
 
 // 內文寫著密碼的樣子。只要像就不看：少看一個檔案，頂多分得沒那麼準。
@@ -147,11 +151,17 @@ func Read(ctx context.Context, path string, it *plan.Item, vision bool, shot Sho
 		}
 	case ".pdf":
 		if fi.Size() <= maxPDF {
-			if b, err := io.ReadAll(io.LimitReader(f, maxPDF)); err == nil {
+			b := make([]byte, fi.Size()) // 大小已經知道，一次要好，不要邊讀邊放大
+			if _, err := io.ReadFull(f, b); err == nil {
 				text = pdfText(short, b)
 			}
 		}
-	case ".doc", ".xls", ".ppt", ".rtf", ".mobi", ".azw3":
+	case ".doc", ".xls", ".ppt", ".rtf":
+		// 這幾種只交畫面，但畫面上一樣看得到密碼，所以先找過一遍。
+		if b, err := io.ReadAll(io.LimitReader(f, maxOld)); err != nil || oldSecret(b, ext) {
+			return Sample{}, ErrPrivate
+		}
+	case ".mobi", ".azw3":
 	default:
 		text = plain(f, k == kind.Other)
 	}

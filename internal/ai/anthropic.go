@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -24,7 +25,9 @@ func newAnthropic(p Profile, extra ...option.RequestOption) *anthropicProvider {
 	// SDK 會照這個環境變數換網址，而且不管有沒有加密，換登入憑證時也是。
 	// 金鑰只能送到官方網址，要走別的網址就選「自訂服務」。
 	_ = os.Unsetenv("ANTHROPIC_BASE_URL")
-	opts := []option.RequestOption{option.WithRequestTimeout(3 * time.Minute), option.WithBaseURL(anthropicBase)}
+	// 也不跟著轉址走，檔名和內容才不會被帶到別的網址。
+	stay := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	opts := []option.RequestOption{option.WithRequestTimeout(3 * time.Minute), option.WithBaseURL(anthropicBase), option.WithHTTPClient(stay)}
 	if p.Key != "" {
 		opts = append(opts, option.WithAPIKey(p.Key))
 	}

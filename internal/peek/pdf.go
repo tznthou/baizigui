@@ -25,6 +25,7 @@ const (
 	maxTotal  = 48 << 20 // 全部解壓縮的上限
 	maxDepth  = 40
 	maxObjs   = 300000
+	maxParts  = 100000 // 一個物件裡最多幾個值；正常的頂多幾千個
 )
 
 type (
@@ -45,7 +46,7 @@ type pdfDoc struct {
 
 var (
 	reObj  = regexp.MustCompile(`(\d{1,9})[ \r\n\t]+\d{1,5}[ \r\n\t]+obj`)
-	reRoot = regexp.MustCompile(`/Root[ \r\n\t]+(\d{1,9})[ \r\n\t]+\d{1,5}[ \r\n\t]+R`)
+	reRoot = regexp.MustCompile(`^/Root[ \r\n\t]+(\d{1,9})[ \r\n\t]+\d{1,5}[ \r\n\t]+R`)
 )
 
 func pdfText(ctx context.Context, data []byte) (text string) {
@@ -70,11 +71,16 @@ func pdfText(ctx context.Context, data []byte) (text string) {
 			return ""
 		}
 	}
-	roots := reRoot.FindAllSubmatch(data, -1)
-	if len(roots) == 0 {
-		return ""
+	var last []byte // 改過的 PDF 會有好幾個，最後一個才是新的
+	for end := len(data); last == nil; {
+		if end = bytes.LastIndex(data[:end], []byte("/Root")); end < 0 || ctx.Err() != nil {
+			return ""
+		}
+		if m := reRoot.FindSubmatch(data[end:min(end+64, len(data))]); m != nil {
+			last = m[1]
+		}
 	}
-	n, _ := strconv.Atoi(string(roots[len(roots)-1][1]))
+	n, _ := strconv.Atoi(string(last))
 	root, _ := d.get(pdfRef(n)).(pdfDict)
 	w := &pdfWriter{doc: d}
 	d.pages(root["Pages"], nil, map[int]bool{}, new(int), w)
@@ -561,6 +567,7 @@ func toInt(v any) int {
 type pdfLex struct {
 	b []byte
 	i int
+	n int // 這個物件裡已經有幾個值
 }
 
 func isSpace(c byte) bool {
@@ -593,7 +600,10 @@ func (l *pdfLex) word() string {
 // next 讀下一個物件；讀完了回傳 nil，這時 i 會在結尾。
 func (l *pdfLex) next(depth int) any {
 	l.space()
-	if l.i >= len(l.b) || depth > maxDepth {
+	if l.n++; depth == 0 {
+		l.n = 0
+	}
+	if l.i >= len(l.b) || depth > maxDepth || l.n > maxParts {
 		l.i = len(l.b)
 		return nil
 	}
