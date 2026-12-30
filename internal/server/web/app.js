@@ -617,6 +617,7 @@ function checkName(raw, self) {
   if (n.startsWith('~')) return [null, '抽屜名稱不能用 ~ 開頭'];
   if (onWin() && (/[<>"|?*]/.test(n) || n.endsWith('.') || /^(con|prn|aux|nul|(com|lpt)[0-9])\s*(\.|$)/i.test(n))) return [null, 'Windows 不准這個名稱：不能有 < > " | ? *，結尾不能是句點，也不能是 CON、NUL 這類保留名稱'];
   if (n === title(STAY)) return [null, '「留在原地」是保留名稱，換一個吧'];
+  if ((st.plan.shut || []).some((x) => fold(x) === fold(n))) return [null, `「${n}」是程式或 App 的資料夾，不能放東西進去，換一個名稱`];
   const known = [...st.plan.folders, ...groups().map((g) => g.name)].filter((x) => x && x !== self);
   return [known.find((x) => fold(x) === fold(n)) || n, null];
 }
@@ -760,12 +761,26 @@ $('open-history').onclick = async () => {
   if (st.abort) return;
   let h;
   try { h = await api('history'); } catch (e) { toast(e.message); return; }
-  $('his').replaceChildren(...(h.length ? h.map((b) => el('div', { class: 'his' },
-    el('div', {}, el('p', {}, pretty(b.root)), el('p', { class: 'muted' }, `${new Date(b.time).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })}，${{ clean: '移到待清理', gather: '跨資料夾彙整' }[b.kind] || '整理'} ${num(b.moved)} 個`)),
-    b.undone || !b.pending ? el('span', { class: 'muted' }, '已復原') : el('button', { class: 'btn', onclick: () => { $('d-history').close(); undo(b.id); } }, b.pending < b.moved ? `復原剩下 ${num(b.pending)} 個` : '復原'),
-  )) : [el('p', {}, '還沒有整理過。每次搬動都會記在這裡，隨時可以復原。')]));
+  $('his').replaceChildren(...(h.batches.length ? hisRows(h) : [el('p', {}, '還沒有整理過。每次搬動都會記在這裡，隨時可以復原。')]));
   $('d-history').showModal();
 };
+function hisRows({ batches, more }) {
+  const rows = batches.map((b) => el('div', { class: 'his' },
+    el('div', {}, el('p', {}, pretty(b.root)), el('p', { class: 'muted' }, `${new Date(b.time).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })}，${{ clean: '移到待清理', gather: '跨資料夾彙整' }[b.kind] || '整理'} ${num(b.moved)} 個`)),
+    b.undone || !b.pending ? el('span', { class: 'muted' }, '已復原') : el('button', { class: 'btn', onclick: () => { $('d-history').close(); undo(b.id); } }, b.pending < b.moved ? `復原剩下 ${num(b.pending)} 個` : '復原'),
+  ));
+  if (more) rows.push(el('button', { class: 'btn', id: 'his-more', onclick: async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const next = hisRows(await api('history?before=' + batches.at(-1).id));
+      if (!btn.isConnected) return; // 等的時候關掉又重開了
+      btn.replaceWith(...next);
+      next[0].tabIndex = -1; next[0].focus(); // 按鈕不見了，焦點接到新的第一筆
+    } catch (err) { btn.disabled = false; btn.textContent = `${err.message} 再按一次`; } // 對話框會蓋住提示列，所以寫在按鈕上
+  } }, '看更早的紀錄'));
+  return rows;
+}
 
 /* ---------- 設定 ---------- */
 // drafts 記住每個服務打到一半的內容，切去看別的服務再回來還在，儲存時一起存。

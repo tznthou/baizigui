@@ -16,6 +16,8 @@ install() { # 壓縮檔 名稱
   local d="$WORK/$2"; mkdir "$d"; cp "$1" "$d/baizigui-mac.zip"
   # 瀏覽器下載的檔案都帶著隔離標記，解壓縮後會傳給 App。
   xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$d/baizigui-mac.zip"
+  # 上一次用完要幾秒才會自己關掉，還沒關完就丟新的檔案給它，它會漏接。
+  for _ in $(seq 1 120); do pgrep -x "Archive Utility" >/dev/null || break; sleep 0.25; done
   open -a "Archive Utility" "$d/baizigui-mac.zip"
   for _ in $(seq 1 60); do codesign --verify --strict "$d/百子櫃.app" 2>/dev/null && break; sleep 0.5; done
   codesign --verify --strict "$d/百子櫃.app"

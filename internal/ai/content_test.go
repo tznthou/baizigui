@@ -187,7 +187,7 @@ func Test只有真的在本機的型號才能看內容(t *testing.T) {
 		}
 	}
 	show, code = `{}`, 404
-	if _, err := ask(srv.URL+"/v1", "nope"); err == nil || !strings.Contains(err.Error(), "ollama pull nope") {
+	if _, err := ask(srv.URL+"/v1", "nope"); err == nil || !strings.Contains(err.Error(), "沒有「nope」") {
 		t.Error(err)
 	}
 	code = 500

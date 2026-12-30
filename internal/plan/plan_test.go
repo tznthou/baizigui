@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func TestSort只看直屬散檔(t *testing.T) {
 	if err := os.Symlink("/etc/hosts", filepath.Join(d, "捷徑.png")); err != nil {
 		t.Fatal(err)
 	}
-	p, err := Sort(context.Background(), d)
+	p, err := Sort(context.Background(), d, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +80,7 @@ func TestSort沿用既有同義資料夾(t *testing.T) {
 	d := t.TempDir()
 	put(t, filepath.Join(d, "Screenshots/x.png"), "1")
 	put(t, filepath.Join(d, "螢幕截圖 1.png"), "1")
-	p, err := Sort(context.Background(), d)
+	p, err := Sort(context.Background(), d, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +95,7 @@ func TestSort超過上限會說(t *testing.T) {
 		put(t, filepath.Join(d, strings.Repeat("a", i%50+1)+time.Unix(int64(i), 0).Format("150405")+".txt"), "")
 	}
 	n, _ := os.ReadDir(d)
-	p, err := Sort(context.Background(), d)
+	p, err := Sort(context.Background(), d, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +139,7 @@ func Test捷徑檔不拿來分(t *testing.T) {
 	for _, n := range []string{"Word.lnk", "Excel.LNK", "官網.url", "a.txt"} {
 		put(t, filepath.Join(d, n), data)
 	}
-	p, err := Sort(context.Background(), d)
+	p, err := Sort(context.Background(), d, "")
 	if err != nil || len(p.Items) != 1 || p.Skipped != 3 {
 		t.Errorf("%+v %v", p, err)
 	}
@@ -291,5 +292,36 @@ func Test問不到檔案編號仍找得到重複(t *testing.T) {
 	}
 	if out := uniqueInodes(d, in); len(out) != 3 {
 		t.Errorf("只剩 %d 個", len(out))
+	}
+}
+
+// 既有的程式專案剛好叫「程式碼」或「設計」時，不能把散檔丟進去。
+func TestSort不把專案當抽屜(t *testing.T) {
+	d := t.TempDir()
+	for _, n := range []string{"Design/package.json", kind.DrawerCode + "/go.mod", "Library/x/a.txt", "照片/x.jpg", Hold + "/go.mod", "a.psd", "b.psd", "a.py", "b.py", "a.jpg"} {
+		put(t, filepath.Join(d, n), n)
+	}
+	p, err := Sort(context.Background(), d, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := drawers(p)
+	if got["a.psd"] != kind.DrawerDesign || got["a.py"] != "" || got["b.py"] != "" || got["a.jpg"] != "照片" {
+		t.Errorf("%v", got)
+	}
+	shut := slices.Clone(p.Shut)
+	slices.Sort(shut)
+	want := []string{"Design", kind.DrawerCode}
+	if runtime.GOOS != "windows" {
+		want = append(want, "Library")
+	}
+	slices.Sort(want)
+	if !slices.Equal(shut, want) || slices.Contains(p.Folders, "Design") || !slices.Contains(p.Folders, Hold) {
+		t.Errorf("不能動的 %v，可以的 %v", shut, p.Folders)
+	}
+	p.Items[0].Drawer = "design"
+	p.Refuse(p.Items[:1])
+	if p.Items[0].Drawer != "" || !strings.Contains(p.Items[0].Reason, "design") {
+		t.Errorf("只差大小寫也要擋：%+v", p.Items[0])
 	}
 }

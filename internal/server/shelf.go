@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"baizigui/internal/guard"
 	"baizigui/internal/scan"
 )
 
@@ -20,16 +21,17 @@ const (
 type shot struct {
 	root     string
 	tree     scan.Pack
+	why      string // 掃描當時不能整理的原因，只用來顯示；真的要整理時會重新判斷
 	at, used time.Time
 }
 
 // remember 收下剛掃好的結果，超過上限就丟掉最久沒用的。
-func (s *Server) remember(root string, t scan.Pack) {
+func (s *Server) remember(root string, t scan.Pack, why string) {
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.shots = slices.DeleteFunc(s.shots, func(x *shot) bool { return x.root == root })
-	s.shots = slices.Insert(s.shots, 0, &shot{root, t, now, now}) // 時間一樣時，新的排前面
+	s.shots = slices.Insert(s.shots, 0, &shot{root, t, why, now, now}) // 時間一樣時，新的排前面
 	slices.SortStableFunc(s.shots, func(a, b *shot) int { return b.used.Compare(a.used) })
 	var sum int64
 	for i, x := range s.shots {
@@ -65,6 +67,19 @@ func (s *Server) recall(path string) (d *scan.Dir, at time.Time, known bool) {
 	}
 	hit.used = time.Now()
 	return d, hit.at, true
+}
+
+// whyNot 回傳這個位置不能整理的原因，掃過的就用當時的答案：檔案很多時，重新判斷要把整個資料夾讀一遍。
+func (s *Server) whyNot(path string) string {
+	s.mu.Lock()
+	for _, x := range s.shots {
+		if x.root == path {
+			defer s.mu.Unlock()
+			return x.why
+		}
+	}
+	s.mu.Unlock()
+	return guard.Reason(path, s.opt.Home)
 }
 
 // forget 在搬過檔案之後呼叫：記住的大小和數量都不準了。

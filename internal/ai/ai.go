@@ -244,6 +244,7 @@ func Refine(ctx context.Context, pr Provider, p *plan.Plan, preference string, p
 			return total, err
 		}
 		existing = merge(part, a, existing)
+		p.Refuse(part) // AI 不知道有這些資料夾，名稱可能剛好一樣
 	}
 	if progress != nil {
 		progress(len(p.Items), len(p.Items))

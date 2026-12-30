@@ -98,6 +98,12 @@ func New(opt Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	m.Closed = func(dir string) string {
+		if filepath.Base(dir) == plan.Hold { // 自己開的，裡面放什麼都不代表它是程式
+			return ""
+		}
+		return guard.Closed(dir, opt.Home)
+	}
 	s := &Server{
 		opt:    opt,
 		host:   fmt.Sprintf("127.0.0.1:%d", opt.Port),
@@ -454,14 +460,17 @@ func (s *Server) scan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.end()
+	guarded := make(chan string, 1) // 檔案很多時這要把資料夾讀一遍，和掃描一起做才不會多等
+	go func() { guarded <- guard.Reason(root, s.opt.Home) }()
 	t, err := scan.Run(r.Context(), root, pr)
 	if err != nil {
 		fail(w, http.StatusBadRequest, explain(err))
 		return
 	}
-	s.remember(root, t.Pack())
+	why := <-guarded
+	s.remember(root, t.Pack(), why)
 	s.tidy()
-	reply(w, s.describe(root, t))
+	reply(w, s.describe(root, t, why))
 }
 
 func (s *Server) viewMap(w http.ResponseWriter, r *http.Request) {
@@ -476,7 +485,7 @@ func (s *Server) viewMap(w http.ResponseWriter, r *http.Request) {
 			reply(w, map[string]any{})
 			return
 		}
-		m := s.describe(path, d)
+		m := s.describe(path, d, s.whyNot(path))
 		m["stale"] = time.Since(at) > freshFor
 		reply(w, m)
 		return
@@ -498,7 +507,7 @@ func (s *Server) viewMap(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	reply(w, s.describe(path, d))
+	reply(w, s.describe(path, d, guard.Reason(path, s.opt.Home)))
 }
 
 type tile struct {
@@ -515,7 +524,7 @@ type tile struct {
 
 const maxTiles = 60
 
-func (s *Server) describe(path string, d *scan.Dir) map[string]any {
+func (s *Server) describe(path string, d *scan.Dir, why string) map[string]any {
 	tiles := []tile{}
 	for _, c := range d.Dirs {
 		tiles = append(tiles, tile{Name: c.Name, Path: filepath.Join(path, c.Name), Size: c.Size, Kind: c.Main().String(), Dir: true, Files: c.Files, Pkg: c.Opaque, Lock: c.Denied})
@@ -546,7 +555,7 @@ func (s *Server) describe(path string, d *scan.Dir) map[string]any {
 	loose := int64(len(d.Top)) + d.RestN
 	return map[string]any{
 		"path": path, "size": d.Size, "files": d.Files, "loose": loose, "tiles": tiles, "kinds": kinds,
-		"guard": guard.Reason(path, s.opt.Home),
+		"guard": why,
 	}
 }
 
@@ -642,7 +651,7 @@ func (s *Server) makePlan(w http.ResponseWriter, r *http.Request) {
 	if gather {
 		p, err = plan.Gather(r.Context(), root, s.opt.Home, in.Picks)
 	} else {
-		p, err = plan.Sort(r.Context(), root)
+		p, err = plan.Sort(r.Context(), root, s.opt.Home)
 	}
 	if err != nil {
 		fail(w, http.StatusBadRequest, explain(err))
@@ -817,12 +826,12 @@ func (s *Server) undo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) history(w http.ResponseWriter, r *http.Request) {
-	h, err := s.mov.History(30)
+	h, more, err := s.mov.History(30, r.URL.Query().Get("before"))
 	if err != nil {
 		fail(w, http.StatusInternalServerError, explain(err))
 		return
 	}
-	reply(w, h)
+	reply(w, map[string]any{"batches": h, "more": more})
 }
 
 func (s *Server) item(r *http.Request) (*plan.Plan, *plan.Item) {

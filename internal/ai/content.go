@@ -266,7 +266,7 @@ func LocalEyes(ctx context.Context, p Profile) (pr Provider, vision bool, err er
 	code, err := c.doURL(ctx, http.MethodPost, strings.TrimSuffix(c.p.BaseURL, "/v1")+"/api/show", map[string]string{"model": p.Model}, &out)
 	switch {
 	case code == http.StatusNotFound:
-		return nil, false, fmt.Errorf("Ollama 裡沒有「%s」，先在終端機執行 ollama pull %s", p.Model, p.Model)
+		return nil, false, fmt.Errorf("Ollama 裡沒有「%s」。打開 Ollama，在選型號的地方搜尋並選它，隨便送出一句話，就會開始下載", p.Model)
 	case code == 0 && err != nil:
 		if ctx.Err() != nil {
 			return nil, false, ctx.Err()
