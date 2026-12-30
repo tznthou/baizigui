@@ -154,6 +154,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /api/state", s.state)
 	mux.HandleFunc("GET /api/progress", s.progress)
 	mux.HandleFunc("POST /api/scan", s.scan)
+	mux.HandleFunc("GET /api/find", s.find)
 	mux.HandleFunc("GET /api/map", s.viewMap)
 	mux.HandleFunc("POST /api/folders", s.folders)
 	mux.HandleFunc("POST /api/pick", s.pick)
@@ -1077,4 +1078,19 @@ func (s *Server) quit(w http.ResponseWriter, r *http.Request) {
 	if s.opt.Quit != nil {
 		go s.opt.Quit()
 	}
+}
+
+func (s *Server) find(w http.ResponseWriter, r *http.Request) {
+	path, err := s.resolve(r.URL.Query().Get("path"))
+	if err != nil {
+		fail(w, http.StatusBadRequest, explain(err))
+		return
+	}
+	hits, n, seen := scan.Find(r.Context(), path, r.URL.Query().Get("q"))
+	out := []map[string]any{}
+	for _, h := range hits {
+		out = append(out, map[string]any{"rel": h.Rel, "path": filepath.Join(path, h.Rel), "dir": h.Dir, "pkg": h.Dir && kind.IsPackage(h.Rel), "size": h.Size, "kind": kind.Of(h.Rel).String(), "view": !h.Dir && kind.Viewable(h.Rel)})
+	}
+	s.tidy()
+	reply(w, map[string]any{"hits": out, "total": n, "seen": seen})
 }

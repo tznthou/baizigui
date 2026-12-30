@@ -359,3 +359,22 @@ dialog::backdrop { background: rgb(8 32 38 / .6); }
   *, *::before, *::after { animation: none !important; transition-duration: 1ms !important; }
   .drawer[aria-pressed=true] { transform: none; }
 }
+
+/* 找檔名 */
+.find { position: relative; flex: 0 1 340px; margin-left: auto; min-width: 180px; }
+.find > svg { position: absolute; left: 10px; top: 50%; translate: 0 -50%; color: var(--ink-2); pointer-events: none; }
+.find input:not([type=checkbox], [type=radio]) { padding: 5px 38px 5px 38px; }
+.find .tool { position: absolute; right: 1px; top: 1px; bottom: 1px; padding: 0 8px; }
+.find .tool:hover { background: var(--mist-2); }
+.hits { list-style: none; flex: 1; min-height: 0; overflow: auto; }
+.hits li { display: grid; grid-template-columns: 13px minmax(0, 1fr) 5em 5.5em; gap: 12px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--mist-2); }
+.hits li:hover { background: var(--mist); }
+.hits i { width: 13px; height: 13px; border-radius: 2px; }
+.hits .fold { width: 18px; height: 18px; margin-left: -3px; color: var(--lacquer-3); }
+.hits b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.hits mark { background: #f3dc9f; color: inherit; padding: 1px 0; }
+.hits .where { font-size: 14px; color: var(--ink-2); }
+.hits .where .link { font-size: 14px; padding: 0; white-space: normal; overflow-wrap: anywhere; }
+.hits .n { font-size: 14px; text-align: right; white-space: nowrap; }
+.hits .end { justify-self: end; }
+.found .empty { border: 0; }

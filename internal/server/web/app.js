@@ -345,11 +345,53 @@ function mode(list) {
   $('tiles').hidden = list; $('table').hidden = !list; $('readout').hidden = list;
   drawTiles();
 }
-$('as-map').onclick = () => mode(false);
-$('as-list').onclick = () => mode(true);
+$('as-map').onclick = () => { listed = false; endFind(); };
+$('as-list').onclick = () => { listed = true; endFind(); };
 let raf = 0;
 new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(drawTiles); }).observe($('tiles'));
 async function reveal(path) { try { await api('reveal', { path }); } catch (e) { toast(e.message); } }
+
+/* ---------- 找檔名 ---------- */
+let listed = false, asked = 0, hunt = 0, finding = null;
+const words = (q) => q.normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
+function lit(name, ws) {
+  const low = name.toLowerCase(), on = new Array(name.length).fill(false), out = [];
+  if (low.length !== name.length) return [name];
+  for (const w of ws) for (let i = low.indexOf(w); i >= 0; i = low.indexOf(w, i + 1)) on.fill(true, i, i + w.length);
+  for (let i = 0; i < name.length;) { let j = i; while (j < name.length && on[j] === on[i]) j++; const t = name.slice(i, j); out.push(on[i] ? el('mark', {}, t) : t); i = j; }
+  return out;
+}
+function endFind() { asked++; clearTimeout(hunt); finding?.abort(); $('find').value = ''; $('find-x').hidden = true; $('found').hidden = true; mode(listed); if (st.map) drawScope(); drawTiles(); }
+async function find() {
+  const q = $('find').value.trim(), mine = ++asked, m = st.map;
+  $('find-x').hidden = !$('find').value;
+  finding?.abort();
+  if (!q) { endFind(); return; }
+  finding = new AbortController();
+  try {
+    const r = await api(`find?path=${encodeURIComponent(m.path)}&q=${encodeURIComponent(q)}`, undefined, finding.signal);
+    if (mine !== asked) return;
+    for (const x of ['tiles', 'table', 'readout', 'scope']) $(x).hidden = true;
+    for (const x of ['as-map', 'as-list']) $(x).setAttribute('aria-pressed', 'false');
+    $('found').hidden = false;
+    $('found-title').textContent = r.total ? `找到 ${num(r.total)} 個` : `這裡沒有檔名含「${q}」的項目`;
+    $('found-note').textContent = r.total > r.hits.length ? `先列出 ${num(r.hits.length)} 個，多打幾個字會更準` : '';
+    const ws = words(q);
+    $('hits').replaceChildren(...(r.hits.length ? r.hits.map((h) => {
+      const parts = h.rel.split(st.info.sep), name = parts.pop(), up = h.path.slice(0, h.path.length - name.length - 1), open = h.dir && !h.pkg;
+      const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+      use.setAttribute('href', '#i-folder'); icon.setAttribute('class', 'fold'); icon.append(use);
+      return el('li', {}, open ? icon : el('i', { class: 'k-' + h.kind }), el('div', {}, el('b', {}, ...lit(name, ws)),
+        el('span', { class: 'where' }, open ? '資料夾，在' : `${KINDS[h.kind]}，在`, parts.length ? el('button', { class: 'link', onclick: () => { endFind(); enter(up); } }, parts.join('／')) : '這一層')),
+        el('span', { class: 'n' }, h.dir ? '' : size(h.size)),
+        el('span', { class: 'end' }, el('button', { class: 'link', onclick: () => { if (open) { endFind(); enter(h.path); } else reveal(h.path); } }, open ? '走進去' : h.view ? '打開' : '顯示位置')));
+    }) : [el('li', { style: 'display:block' }, el('div', { class: 'empty' }, el('p', {}, '少打幾個字試試，或回到上一層再找。')))]));
+  } catch (e) { if (e.name !== 'AbortError') toast(e.message); }
+}
+$('find').oninput = (e) => { clearTimeout(hunt); if (!e.isComposing) hunt = setTimeout(find, 150); };
+$('find').addEventListener('compositionend', find);
+$('find').onkeydown = (e) => { if (e.key === 'Escape' && !e.isComposing) endFind(); };
+$('find-x').onclick = () => { endFind(); $('find').focus(); };
 
 /* ---------- 跨資料夾彙整：挑範圍 ---------- */
 // st.scope 有值就是「連子資料夾一起彙整」。rows 是由上往下的資料夾，on 是勾起來的列。
