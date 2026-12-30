@@ -61,6 +61,13 @@ class App:
         r, ms = self.call("map?cached=1&path=" + urllib.parse.quote(path)) if self.remembers else (None, 0)
         return (r, ms) if r and r.get("tiles") is not None else self.first(path)
 
+    def find(self, path):
+        """找檔名：找得到很多的、找不到的都算進去，取比較慢的。0.8.0 以前沒有。"""
+        try:
+            return None, max(self.call("find?" + urllib.parse.urlencode({"path": path, "q": q}))[1] for q in ("檔案", "找不到的 名稱"))
+        except urllib.error.HTTPError:
+            return None, float("nan")
+
     @property
     def remembers(self):
         if not hasattr(self, "_r"):
@@ -120,6 +127,7 @@ def main():
         for p in places:
             a.first(p)
     measure("again", lambda a, p: a.again(p)[1], ROUNDS)
+    measure("find", lambda a, p: a.find(p)[1], ROUNDS)
     for name, a in apps.items():
         res[name, "mem"] = a.memory()
         try:
@@ -131,7 +139,7 @@ def main():
         sums = {res[n, p, "sum"] for n in names}
         f, s = res[names[-1], p, "sum"]
         print(f"\n{os.path.basename(p)}：{f:,} 個檔案，{s / 1e6:,.0f} MB，各版結果{'一致' if len(sums) == 1 else f'不一致！{sums}'}")
-        for kind, label in (("cold", "沒讀過"), ("first", "重新掃描"), ("again", "切回來")):
+        for kind, label in (("cold", "沒讀過"), ("first", "重新掃描"), ("again", "切回來"), ("find", "找檔名")):
             if (names[0], p, kind) in res:
                 print(f"  {label}\t" + " -> ".join(f"{res[n, p, kind]:.1f}" for n in names) + " ms")
     for i, label in enumerate(("全部占用", "自己用的")):

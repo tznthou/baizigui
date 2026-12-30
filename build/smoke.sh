@@ -31,6 +31,15 @@ if [ "$(uname)" = Darwin ]; then
   for _ in $(seq 1 40); do pgrep -x TextEdit >/dev/null && break; sleep 0.25; done
   check "$(pgrep -x TextEdit >/dev/null && echo 有)" 有 "文字編輯打開了"
   pkill -x TextEdit || true
+  for _ in $(seq 1 20); do pgrep -x TextEdit >/dev/null || break; sleep 0.25; done
+  # 檔名帶重音：Mac 可能把一個字拆成兩段存，打一般的 é 也要找得到
+  F=$(curl -sS -G -H "X-Baizi-Token: $(json token)" --data-urlencode "path=$D" --data-urlencode "q=CAFÉ" "http://127.0.0.1:$(json port)/api/find")
+  check "$(get "d['total']" <<<"$F")" 1 "找檔名"
+  BODY="{\"find\":\"$(get "d['id']" <<<"$F")\",\"id\":0}"
+  check "$(api POST open "$BODY")" '{"ok":true}' "從搜尋結果打開檔案"
+  for _ in $(seq 1 40); do pgrep -x TextEdit >/dev/null && break; sleep 0.25; done
+  check "$(pgrep -x TextEdit >/dev/null && echo 有)" 有 "文字編輯又打開了"
+  pkill -x TextEdit || true
   check "$(api POST reveal "{\"path\":\"$D/x.unknown\"}")" '{"ok":true}' "在 Finder 顯示"
 fi
 check "$(api POST update '{"now":true}' | get "d['latest'].count('.')")" 2 "真的問得到最新版"

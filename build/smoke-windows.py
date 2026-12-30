@@ -65,6 +65,19 @@ for _ in range(40):
     time.sleep(0.25)
 check((before, seen()), (False, True), "記事本打開了")
 subprocess.run(["taskkill", "/im", "notepad.exe", "/f"], capture_output=True)
+q = api("GET", "find?" + urllib.parse.urlencode({"path": d, "q": "筆記"}))
+check((q["total"], q["hits"][0]["rel"]), (1, "筆記.txt"), "找檔名")
+for _ in range(20):
+    if not seen():
+        break
+    time.sleep(0.25)
+check(api("POST", "open", {"find": q["id"], "id": 0}), {"ok": True}, "從搜尋結果打開檔案")
+for _ in range(40):
+    if seen():
+        break
+    time.sleep(0.25)
+check(seen(), True, "記事本又打開了")
+subprocess.run(["taskkill", "/im", "notepad.exe", "/f"], capture_output=True)
 u = api("POST", "update", {"now": True})
 check(re.fullmatch(r"\d+\.\d+\.\d+", u["latest"]) is not None, True, f"真的問得到最新版（{u['latest']}）")
 # 用不分享的方式開著一個檔案，模擬 Word、Acrobat 正在編輯。
