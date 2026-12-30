@@ -93,6 +93,20 @@ func Of(name string) Kind {
 	return Other
 }
 
+// 打開來只會看到內容的檔案。能執行程式或可能帶巨集的（安裝檔、指令稿、網頁、svg、xlsm、舊版的 doc、xls、ppt）都不列。
+var viewable = map[string]bool{}
+
+func init() {
+	for _, e := range strings.Fields(`jpg jpeg png gif heic heif webp bmp tif tiff
+		mp4 mov m4v mkv avi webm wmv mpg mpeg 3gp mp3 m4a wav aac flac aiff aif ogg opus wma
+		pdf docx pages txt rtf md odt xlsx numbers csv tsv ods pptx key odp epub`) {
+		viewable["."+e] = true
+	}
+}
+
+// Viewable 判斷能不能從百子櫃直接打開。沒列到的一律當作不行。
+func Viewable(name string) bool { return viewable[strings.ToLower(filepath.Ext(name))] }
+
 // Partial 判斷是不是還沒下載完的檔案。
 func Partial(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {

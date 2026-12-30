@@ -36,6 +36,9 @@ Sorting works offline with built-in rules. Connect an AI and it can also read me
 | **Watch it happen** | Files fly into their drawers, or back out, as the AI sorts, the app moves or you undo. Skip it, or turn it off in settings |
 | **Free up space** | Finds byte-identical duplicates and installers older than 30 days, and moves them to a 待清理 ("to clean up") folder |
 | **Undo** | Every move and rename is logged, so any batch can go back to its old place and old name |
+| **Open to check** | Open a photo, video or document straight from the proposal. Anything else is shown in Finder or File Explorer |
+| **Cost before you start** | Shows roughly what a run with your AI will cost, with a link to the official prices |
+| **New version notice** | Tells you on the home screen. Skip that version, or turn notices off |
 
 ![Space map of a Downloads folder: a video is the largest block, then installers and travel photos](docs/map.png)
 
@@ -44,12 +47,13 @@ Sorting works offline with built-in rules. Connect an AI and it can also read me
 ## What It Won't Do
 
 - **Replace Finder or File Explorer.** It shows space and files loose items. Open your files wherever you do now.
-- **Delete anything.** Duplicates only move to the clean-up folder. Emptying it is your call.
+- **Delete anything.** Duplicates only move to the clean-up folder. One click shows you where it is, and emptying it is your call.
 - **Overwrite a file.** Name clashes get a number. When gathering across folders they get the original folder's name instead, so you can still tell them apart.
 - **Open subfolders on its own.** It normally sorts only loose files at the top level. Subfolders join in only when you tick them. The rest stay put, and the AI is not told about them.
 - **Touch places that break when moved.** System folders, app internals, hidden folders and code projects are view-only, and nothing is moved into them. Projects are recognized by common project files, so an unusual one can be missed.
 - **Send file contents out on its own.** Normally an AI gets names, sizes, dates, subfolder names and any sorting preference you type in. Gathering across folders also sends the folder each file sits in, such as `2026/Acme`. If you turn on looking inside, contents go only to a model on your computer. Sending them to a cloud service is a choice you make in settings. Full paths are never sent.
 - **Read passwords or keys.** Files named like passwords, text that says "password: …" or contains keys, and config formats such as JSON and YAML are not shown even to a local model. This relies on rules, so it can miss some. A password inside a picture is not caught.
+- **Download or update itself.** On opening, it asks GitHub for the latest version number, at most once a day, and sends no file names, settings or identifiers. Turn this off under 版本 (version) in settings, and it only asks when you press 看看有沒有新版 (check for a new version).
 
 ## Install
 
@@ -85,7 +89,7 @@ The executable is not code-signed, so you may see "Windows protected your PC". C
 The app opens in your default browser. The interface is in Traditional Chinese, so here are the buttons to look for.
 
 1. Click 下載項目 (Downloads) on the left, or press 選擇資料夾 (choose a folder) for any other, to see what takes up space. No typing paths.
-2. Press 看看怎麼分 (suggest a sorting) and drag anything misplaced to another drawer. You can leave halfway: going back to the map or reloading the page keeps your changes.
+2. Press 看看怎麼分 (suggest a sorting) and drag anything misplaced to another drawer. Can't tell what a file is? Press 打開 (open) next to it. You can leave halfway: going back to the map or reloading the page keeps your changes.
 3. Press 收進 N 個抽屜 (file into N drawers) at the bottom. Changed your mind? Press 全部復原 (undo all).
 
 ## Connect an AI
@@ -93,6 +97,8 @@ The app opens in your default browser. The interface is in Traditional Chinese, 
 In settings, press 一步一步設定 (step-by-step setup). It walks you through choosing a service, getting a key and choosing a model, then has the AI sort one made-up file name and saves only if that works. To enter an address or model yourself, open 自己填 AI 的設定.
 
 Without an AI, the built-in rules do the sorting. Each proposal says who sorted it, and if the AI isn't set up or fails partway, the app tells you instead of passing the built-in result off as the AI's.
+
+Cloud services charge you directly. While you choose a model, the app shows the rough price of sorting 100 files, and before each run it estimates again from the number of files. Estimates use each provider's prices as of December 30, 2026 and lean high; your provider's bill is what counts. No figure is shown for a model without a known price, for an address you entered yourself, or once the prices are over six months old. Local Ollama models cost nothing.
 
 | Service | Notes |
 |---------|-------|
@@ -237,6 +243,9 @@ This is a 0.x version. Here is what has actually been run, and what hasn't.
 | Qwen3-VL 4B (the suggested model) | Only its sorting was tried on Linux, with 10 sample summaries; it has not read any files yet |
 | Gathering across folders: how well a real AI picks | Not tried yet, only a simulated one |
 | Step-by-step AI setup with a real account and key | Not tried yet; the key page addresses come from each provider's docs |
+| How close the cost estimate is to a real bill | Not checked with a real AI yet; it is worked out from list prices and file counts |
+| Opening files from a proposal | Really opened with TextEdit on GitHub's Mac and Notepad on its Windows; other formats and apps have not been tried one by one |
+| Checking for a new version | Asked the real GitHub from Linux, Mac and Windows |
 | Real AI services | One user has sorted files with one and found it usable, but which service was not recorded. The providers have not been tried one by one; routine tests use simulated ones |
 | Looking inside HEIC, scanned PDFs, Pages files, and PDFs made by various apps | Not tried with real files yet |
 
@@ -247,6 +256,7 @@ This is a 0.x version. Here is what has actually been run, and what hasn't.
 - Up to 3,000 files at a time, 300 of them looked inside.
 - Suggested names can be wrong. Check dates and people's names taken from images. Encrypted PDFs are not read.
 - The interface is in Traditional Chinese only.
+- Installers, programs, web pages, archives and Office files that may carry macros (including the old `.doc`, `.xls` and `.ppt`) can't be opened from a proposal, only located, so you don't launch one by accident.
 - The tab's own memory counts towards your browser.
 - Files made with Finder's Duplicate can share space on APFS, so deleting them may free less than shown.
 - On Windows, only JPEG, PNG and GIF get thumbnails. Hard links are counted more than once, so Windows system folders look larger than they are.

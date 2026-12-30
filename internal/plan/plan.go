@@ -43,6 +43,7 @@ type Item struct {
 	Source  string    `json:"source"`            // rule 或 ai
 	About   string    `json:"about,omitempty"`   // AI 看過內容後的一句話
 	Suggest string    `json:"suggest,omitempty"` // AI 建議的新檔名，含副檔名；使用者採用才會改
+	View    bool      `json:"view,omitempty"`    // 可以直接打開來看；其他的只顯示在哪裡
 	Group   int       `json:"group,omitempty"`
 	KeepRel string    `json:"keep,omitempty"` // 重複檔案中保留的那一份
 
@@ -76,7 +77,7 @@ func newItem(id int, root, rel string, fi os.FileInfo) *Item {
 	st := fsx.StatOf(filepath.Join(root, rel), fi)
 	return &Item{
 		ID: id, Rel: rel, Name: fi.Name(), Size: fi.Size(), Alloc: st.Alloc, Mod: fi.ModTime(),
-		Kind: kind.Of(fi.Name()).String(), Source: "rule", Dev: st.Dev, Ino: st.Ino,
+		Kind: kind.Of(fi.Name()).String(), View: kind.Viewable(fi.Name()), Source: "rule", Dev: st.Dev, Ino: st.Ino,
 	}
 }
 

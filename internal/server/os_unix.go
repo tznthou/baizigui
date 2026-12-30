@@ -25,6 +25,14 @@ func tidyPath(p string) string { return p }
 
 func replace(from, to string) error { return os.Rename(from, to) }
 
+// launch 用預設的程式打開檔案。只給 open 檢查過的檔案用。
+func launch(path string) error {
+	if runtime.GOOS != "darwin" {
+		return exec.Command("xdg-open", path).Run()
+	}
+	return exec.Command("/usr/bin/open", path).Run()
+}
+
 func show(path string) error {
 	if runtime.GOOS != "darwin" {
 		return errors.ErrUnsupported

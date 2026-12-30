@@ -40,6 +40,10 @@ class App:
         self.open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
         self.token = ""
         self.token = self.call("enter", {"code": code})[0]["token"]
+        try:
+            self.call("update", {})  # 畫面一打開就會問有沒有新版，連線用掉的記憶體也要算
+        except OSError:
+            pass  # 0.7.0 以前沒有
         self.pid = json.load(open(os.path.join(data, "run.json"), encoding="utf-8")).get("pid")
 
     def call(self, path, body=None):

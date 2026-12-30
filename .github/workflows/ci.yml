@@ -95,6 +95,9 @@ jobs:
           python build/e2e/seed.py "$H-4"
           URL=$(USERPROFILE="$(cygpath -w "$H-4")" BAIZIGUI_DATA="$(cygpath -w "$H-4/data")" "dist/windows/百子櫃.exe" -no-open -idle 1m)
           NODE_PATH="$(cygpath -w "$RUNNER_TEMP/pw/node_modules")" node build/e2e/newbie.cjs "$URL" "$H-4" chromium shots
+          python build/e2e/seed.py "$H-5"
+          URL=$(USERPROFILE="$(cygpath -w "$H-5")" BAIZIGUI_DATA="$(cygpath -w "$H-5/data")" "dist/windows/百子櫃.exe" -no-open -idle 1m)
+          NODE_PATH="$(cygpath -w "$RUNNER_TEMP/pw/node_modules")" node build/e2e/easy.cjs "$URL" "$H-5" chromium shots
       - uses: actions/upload-artifact@v4
         if: always() && needs.version.outputs.pack == 'true'
         with:
@@ -160,6 +163,9 @@ jobs:
           python3 build/e2e/seed.py "$H-4"
           URL=$(HOME="$H-4" BAIZIGUI_DATA="$H-4/data" "dist/百子櫃.app/Contents/MacOS/baizigui" -no-open -idle 1m)
           NODE_PATH=/tmp/pw/node_modules node build/e2e/newbie.cjs "$URL" "$H-4" webkit shots
+          python3 build/e2e/seed.py "$H-5"
+          URL=$(HOME="$H-5" BAIZIGUI_DATA="$H-5/data" "dist/百子櫃.app/Contents/MacOS/baizigui" -no-open -idle 1m)
+          NODE_PATH=/tmp/pw/node_modules node build/e2e/easy.cjs "$URL" "$H-5" webkit shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -61,6 +61,15 @@ func replace(from, to string) error {
 	return err
 }
 
+// launch 用預設的程式打開檔案。只給 open 檢查過的檔案用。
+func launch(path string) error {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	return windows.ShellExecute(0, windows.StringToUTF16Ptr("open"), p, nil, nil, windows.SW_SHOWNORMAL)
+}
+
 // show 在檔案總管裡選取檔案。explorer 的參數不照一般規則加引號，而且成功也回傳 1，所以只看有沒有啟動。
 func show(path string) error {
 	if strings.Contains(path, `"`) {
