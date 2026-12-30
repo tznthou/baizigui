@@ -35,7 +35,8 @@ await step('離開搜尋',async()=>{await look('發票','找到 4 個');await p.
 await step('注音和鍵盤',async()=>{let n=0;const count=r=>{if(r.url().includes('/api/find'))n++};p.on('request',count);
   await p.evaluate(()=>{const f=$('find');f.focus();f.dispatchEvent(new CompositionEvent('compositionstart'));f.value='ㄈㄚ';f.dispatchEvent(new InputEvent('input',{isComposing:true,bubbles:true}));f.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',keyCode:229,bubbles:true}));f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:229,bubbles:true}))});await p.waitForTimeout(350);
   ok(n===0&&await p.inputValue('#find')==='ㄈㄚ','注音還沒選字就不找，Esc 和 Enter 也不搶走');await p.evaluate(()=>{const f=$('find');f.value='發票';f.dispatchEvent(new CompositionEvent('compositionend'))});await p.waitForFunction(()=>$('found-title').textContent==='找到 4 個'&&!$('found').hidden);ok(n===1,'選好字馬上找一次');
-  await p.focus('#find');await p.keyboard.press('Tab');await p.keyboard.press('Tab');await p.keyboard.press('Tab');await p.keyboard.press('Tab');ok(await p.evaluate(()=>!!document.activeElement.closest('#hits')),'只用鍵盤走得到結果');await p.press('#find','Escape');p.off('request',count)});
+  // Mac 的 Safari 預設按 Tab 只停在輸入框，要按 Option+Tab 才會走到按鈕
+  const tab=process.platform==='darwin'&&eng==='webkit'?'Alt+Tab':'Tab';await p.focus('#find');for(let i=0;i<4;i++)await p.keyboard.press(tab);ok(await p.evaluate(()=>!!document.activeElement.closest('#hits')),'只用鍵盤走得到結果');await p.press('#find','Escape');p.off('request',count)});
 
 await step('很多結果',async()=>{await look('照片','找到 260 個');ok((await text('#found-note')).includes('先列出 200 個')&&await p.locator('#hits li').count()===200,'太多時說明只列出一部分');ok(await p.evaluate(()=>{const h=$('hits');h.scrollTop=9999;return h.scrollTop>0&&document.documentElement.scrollWidth<=innerWidth}),'清單自己捲，不撐破畫面');await p.press('#find','Escape')});
 
