@@ -32,9 +32,9 @@ const Setup = (() => {
     try { return id === 'anthropic' || new URL(st.info.settings.profiles[id].baseURL).host === SERVICES[id].host; } catch { return false; }
   }
   // 分這麼多檔案大概要讀寫多少。還沒用真的 AI 對過，所以抓得寬：每批的說明和思考、每個檔案的檔名和編號都算進去。
-  // seen 是連內容也要看的檔案數，8 個一批。
+  // seen 是連內容也要看的檔案數。一批幾個由伺服器說，和真的送出去的一樣。
   function guess(files, seen = 0) {
-    const n = Math.ceil(files / 200), k = Math.ceil(seen / 8);
+    const { chunk, readChunk } = st.info.limits, n = Math.ceil(files / chunk), k = Math.ceil(seen / readChunk);
     return { in: n * 1600 + files * 70 + k * 1000 + seen * 2500, out: n * 1500 + files * 25 + k * 1500 + seen * 100 };
   }
   // 往上取到兩位有效數字，不讓人以為很精準
@@ -130,5 +130,5 @@ const Setup = (() => {
   $('w-skip').onclick = () => { const f = skip; box.close(); f(); };
   // 關掉就忘掉打到一半的金鑰
   box.addEventListener('close', () => { turn++; $('w-key').value = ''; });
-  return { open, dollars, guess, money, info: (id) => SERVICES[id], official };
+  return { open, dollars, guess, money, info: (id) => SERVICES[id] };
 })();

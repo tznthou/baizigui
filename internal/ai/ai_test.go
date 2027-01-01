@@ -76,19 +76,19 @@ func TestRefine只接受合格答案(t *testing.T) {
 }
 
 func TestRefine分批並沿用抽屜(t *testing.T) {
-	p := items(chunk + 1)
-	f := &fake{answers: []string{`{"drawers":[{"name":"課程","why":"","ids":[1]}],"stay":[]}`, fmt.Sprintf(`{"drawers":[{"name":"課程","why":"","ids":[%d]}],"stay":[]}`, chunk+1)}}
+	p := items(Chunk + 1)
+	f := &fake{answers: []string{`{"drawers":[{"name":"課程","why":"","ids":[1]}],"stay":[]}`, fmt.Sprintf(`{"drawers":[{"name":"課程","why":"","ids":[%d]}],"stay":[]}`, Chunk+1)}}
 	var last [2]int
 	if _, err := Refine(context.Background(), f, p, "", func(a, b int) { last = [2]int{a, b} }); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.asks) != 2 || len(f.asks[0].Files) != chunk || len(f.asks[1].Files) != 1 {
+	if len(f.asks) != 2 || len(f.asks[0].Files) != Chunk || len(f.asks[1].Files) != 1 {
 		t.Fatalf("分批不對：%d", len(f.asks))
 	}
 	if ex := f.asks[1].Existing; len(ex) != 2 || ex[1] != "課程" {
 		t.Errorf("第二批沒拿到前一批的抽屜：%v", ex)
 	}
-	if last != [2]int{chunk + 1, chunk + 1} {
+	if last != [2]int{Chunk + 1, Chunk + 1} {
 		t.Errorf("進度 %v", last)
 	}
 	if len(p.Folders) != 1 {
@@ -97,12 +97,12 @@ func TestRefine分批並沿用抽屜(t *testing.T) {
 }
 
 func TestRefine中途失敗保留已完成的(t *testing.T) {
-	p := items(chunk + 1)
+	p := items(Chunk + 1)
 	f := &fake{answers: []string{`{"drawers":[{"name":"課程","why":"","ids":[1]}],"stay":[]}`}, err: errors.New("斷線")}
 	if _, err := Refine(context.Background(), f, p, "", nil); err == nil {
 		t.Fatal("應該回傳錯誤")
 	}
-	if p.Items[0].Drawer != "課程" || p.Items[chunk].Drawer != "規則" {
+	if p.Items[0].Drawer != "課程" || p.Items[Chunk].Drawer != "規則" {
 		t.Error("部分結果不對")
 	}
 }

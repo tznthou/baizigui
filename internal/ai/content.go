@@ -73,10 +73,10 @@ type readFile struct {
 
 // ReadBatch 是一次給模型看幾個檔案。本機模型一次一個，才不會超過上下文，也看得到進度。
 func ReadBatch(pr Provider) int {
-	if b, ok := pr.(batcher); ok && b.Batch() < chunk {
+	if b, ok := pr.(batcher); ok && b.Batch() < Chunk {
 		return 1
 	}
-	return 8
+	return ReadChunk
 }
 
 // Read 請模型看幾個檔案的內容。沒有回覆或答得不合格的檔案不會出現在結果裡。

@@ -27,7 +27,7 @@ func (c *compat) Batch() int {
 	if c.local {
 		return localChunk
 	}
-	return chunk
+	return Chunk
 }
 
 func newCompat(p Profile, name string) *compat {

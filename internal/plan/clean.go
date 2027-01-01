@@ -76,7 +76,6 @@ func Clean(ctx context.Context, root, home string, now time.Time, prog *Progress
 	}
 
 	used := map[string]bool{}
-	group := 0
 	order := make([]int64, 0, len(bySize))
 	for s := range bySize {
 		order = append(order, s)
@@ -85,14 +84,13 @@ func Clean(ctx context.Context, root, home string, now time.Time, prog *Progress
 	for _, s := range order {
 		for _, g := range sameContent(ctx, root, uniqueInodes(root, bySize[s]), prog) {
 			sortKeepFirst(g)
-			group++
 			for _, x := range g[1:] {
 				if len(p.Items) >= MaxItems {
 					p.Truncated++
 					continue
 				}
 				it := newItem(len(p.Items)+1, root, x.rel, x.fi)
-				it.Drawer, it.Group, it.KeepRel = Hold, group, g[0].rel
+				it.Drawer, it.KeepRel = Hold, g[0].rel
 				it.KeepSize, it.KeepMod = g[0].fi.Size(), g[0].fi.ModTime()
 				it.Reason = "內容和「" + g[0].rel + "」完全相同"
 				p.Items = append(p.Items, it)
