@@ -133,17 +133,18 @@ func (d *pdfDoc) get(v any) any {
 
 func (d *pdfDoc) dict(v any) pdfDict { m, _ := d.get(v).(pdfDict); return m }
 
-// load 取出參照指到的串流。
-func (d *pdfDoc) load(v any) (pdfDict, []byte) {
+// load 取出參照指到的串流內容。
+func (d *pdfDoc) load(v any) []byte {
 	r, ok := v.(pdfRef)
 	if !ok {
-		return nil, nil
+		return nil
 	}
 	p, ok := d.at[int(r)]
 	if !ok {
-		return nil, nil
+		return nil
 	}
-	return d.stream(p)
+	_, b := d.stream(p)
+	return b
 }
 
 func (d *pdfDoc) stream(p int) (pdfDict, []byte) {
@@ -228,7 +229,7 @@ func (d *pdfDoc) pages(v any, res pdfDict, seen map[int]bool, n *int, w *pdfWrit
 	}
 	var body []byte
 	for _, c := range list {
-		_, b := d.load(c)
+		b := d.load(c)
 		body = append(append(body, b...), '\n')
 		if len(body) > maxStream {
 			break
@@ -322,7 +323,7 @@ func (w *pdfWriter) run(body []byte, res pdfDict, depth int) {
 				n, _ := st[len(st)-1].(pdfName)
 				if x := w.doc.dict(forms[string(n)]); x != nil && x["Subtype"] == pdfName("Form") {
 					w.runBudget++
-					_, b := w.doc.load(forms[string(n)])
+					b := w.doc.load(forms[string(n)])
 					r := w.doc.dict(x["Resources"])
 					if r == nil {
 						r = res
@@ -388,7 +389,7 @@ func (d *pdfDoc) font(m pdfDict) *pdfFont {
 	if m["Subtype"] == pdfName("Type0") {
 		f.wide = 2
 	}
-	if _, b := d.load(m["ToUnicode"]); len(b) > 0 {
+	if b := d.load(m["ToUnicode"]); len(b) > 0 {
 		f.codes = map[uint32]string{}
 		f.cmap(b)
 		if len(f.codes) > 0 {

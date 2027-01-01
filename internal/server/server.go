@@ -372,7 +372,8 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	cfg := s.publicConfig()
 	s.mu.Unlock()
-	reply(w, map[string]any{"places": places, "home": s.opt.Home, "settings": cfg, "version": s.opt.Version, "os": runtime.GOOS, "sep": string(filepath.Separator)})
+	reply(w, map[string]any{"places": places, "home": s.opt.Home, "settings": cfg, "version": s.opt.Version, "os": runtime.GOOS, "sep": string(filepath.Separator),
+		"limits": map[string]int{"items": plan.MaxItems, "peek": maxPeek, "chunk": ai.Chunk, "readChunk": ai.ReadChunk}})
 }
 
 func (s *Server) publicConfig() map[string]any {

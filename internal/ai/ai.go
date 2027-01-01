@@ -133,9 +133,10 @@ func CheckBase(raw string) error {
 }
 
 const (
-	chunk      = 200
-	localChunk = 40 // 本機模型的上下文通常很短，一次給太多會被悄悄截掉
-	aboutChunk = 20 // 每個檔案多帶一句摘要，本機模型一次就少給一點
+	Chunk      = 200 // 一次最多判斷幾個檔案；畫面估費用也用它
+	ReadChunk  = 8   // 一次最多看幾個檔案的內容；畫面估費用也用它
+	localChunk = 40  // 本機模型的上下文通常很短，一次給太多會被悄悄截掉
+	aboutChunk = 20  // 每個檔案多帶一句摘要，本機模型一次就少給一點
 )
 
 // batcher 讓 provider 決定一次最多判斷幾個檔案。
@@ -223,10 +224,10 @@ func Refine(ctx context.Context, pr Provider, p *plan.Plan, preference string, p
 	if p.Kind == plan.KindGather {
 		existing = append([]string{}, p.Near...)
 	}
-	step := chunk
+	step := Chunk
 	if b, ok := pr.(batcher); ok {
 		step = b.Batch()
-		if step < chunk && slices.ContainsFunc(p.Items, func(it *plan.Item) bool { return it.About != "" }) {
+		if step < Chunk && slices.ContainsFunc(p.Items, func(it *plan.Item) bool { return it.About != "" }) {
 			step = aboutChunk
 		}
 	}

@@ -81,8 +81,6 @@ func pixelBytes(m color.Model) int64 {
 	return 8
 }
 
-func decodeThumb(path string) ([]byte, error) { return decodePicture(path, thumbSide, maxDecode) }
-
 func decodePicture(path string, side int, limit int64) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {

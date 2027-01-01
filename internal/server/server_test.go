@@ -194,7 +194,7 @@ func Test太大的圖不解碼(t *testing.T) {
 			t.Fatal(err)
 		}
 		put(t, p, b.String())
-		if _, err := decodeThumb(p); (err == nil) != c.want {
+		if _, err := decodePicture(p, thumbSide, maxDecode); (err == nil) != c.want {
 			t.Errorf("%T %v：%v", c.img, c.img.Bounds(), err)
 		}
 	}
@@ -292,6 +292,16 @@ func Test一次儲存好幾個服務(t *testing.T) {
 	}
 	if s.cfg.Provider != "deepseek" || s.cfg.Profiles["deepseek"].Key != "k1" || s.cfg.Profiles[ai.OpenAI].Key != "k2" {
 		t.Errorf("%+v", s.cfg)
+	}
+}
+
+// 畫面估費用和提醒上限都用這幾個數字，少一個就會算成 NaN。
+func Test畫面拿得到上限(t *testing.T) {
+	s, _ := start(t)
+	got := decode(t, call(s, "GET", "/api/state", nil, nil))["limits"]
+	want := map[string]any{"items": float64(plan.MaxItems), "peek": float64(maxPeek), "chunk": float64(ai.Chunk), "readChunk": float64(ai.ReadChunk)}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%v，應該是 %v", got, want)
 	}
 }
 
@@ -404,7 +414,7 @@ func Test縮圖(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, filepath.Join(d, "a.png"), b.String())
-	out, err := decodeThumb(filepath.Join(d, "a.png"))
+	out, err := decodePicture(filepath.Join(d, "a.png"), thumbSide, maxDecode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +423,7 @@ func Test縮圖(t *testing.T) {
 		t.Errorf("%+v %v", c, err)
 	}
 	put(t, filepath.Join(d, "bad.png"), "不是圖")
-	if _, err := decodeThumb(filepath.Join(d, "bad.png")); err == nil {
+	if _, err := decodePicture(filepath.Join(d, "bad.png"), thumbSide, maxDecode); err == nil {
 		t.Error("壞圖應該失敗")
 	}
 	if runtime.GOOS == "windows" {

@@ -241,20 +241,18 @@ func (p *Plan) Settle(ctx context.Context) error {
 		bySize[it.Size] = append(bySize[it.Size], found{it.Rel, fi})
 		byRel[it.Rel] = it
 	}
-	group := 0
 	for _, same := range bySize {
 		for _, g := range sameContent(ctx, p.Root, uniqueInodes(p.Root, same), &Progress{}) {
 			sortKeepFirst(g)
 			slices.SortStableFunc(g, func(a, b found) int { // 已經在抽屜裡的那份優先留著
 				return cmp.Compare(b2i(home(byRel[b.rel])), b2i(home(byRel[a.rel])))
 			})
-			group++
 			for _, x := range g[1:] {
 				it := byRel[x.rel]
 				if home(it) {
 					continue
 				}
-				it.Drawer, it.Group, it.KeepRel = Hold, group, g[0].rel
+				it.Drawer, it.KeepRel = Hold, g[0].rel
 				it.KeepSize, it.KeepMod = g[0].fi.Size(), g[0].fi.ModTime()
 				it.Reason = "內容和「" + g[0].rel + "」完全相同"
 			}

@@ -522,7 +522,7 @@ function takePlan(r, edit, picks) {
     const usd = Setup.dollars(r.who, r.model, r.usage);
     notes.push(`AI 用量：讀 ${num(r.usage.in)}、寫 ${num(r.usage.out)} 個 token${usd === null ? '' : `，${usd < 0.01 ? '' : '大約 '}${Setup.money(usd)}`}。`);
   }
-  if (r.plan.truncated) notes.push(`一次最多處理 3,000 個檔案，還有 ${num(r.plan.truncated)} 個這次沒列出。`);
+  if (r.plan.truncated) notes.push(`一次最多處理 ${num(st.info.limits.items)} 個檔案，還有 ${num(r.plan.truncated)} 個這次沒列出。`);
   if (r.plan.skipped) notes.push(`略過 ${num(r.plan.skipped)} 個還在下載、是捷徑或讀不到的項目。`);
   st.notes = notes;
   const none = !r.plan.items.length ? (kind === 'clean' ? '沒有找到重複的檔案或放很久的安裝檔，這裡很乾淨。' : '這一層沒有可以分的檔案。')
@@ -944,7 +944,7 @@ async function undo(batch) {
   const r = await work('正在放回原位', (_, job) => api('undo', { batch }, undefined, job), { cancel: false, flow: { back: true } });
   if (r) finish(r, 'undo');
 }
-$('done-hold').onclick = () => reveal(join(st.at, '待清理'));
+$('done-hold').onclick = () => reveal(join(st.at, HOLD));
 $('done-undo').onclick = () => undo(st.batch);
 $('done-map').onclick = () => { const p = st.at || (st.map && st.map.path); if (p) openFolder(p); else show('home'); };
 
@@ -960,7 +960,7 @@ function hisRows({ batches, more }) {
   const rows = batches.map((b) => el('div', { class: 'his' },
     el('div', {}, el('p', {}, pretty(b.root)), el('p', { class: 'muted' }, `${new Date(b.time).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })}，${{ clean: '移到待清理', gather: '跨資料夾彙整' }[b.kind] || '整理'} ${num(b.moved)} 個`)),
     b.undone || !b.pending ? el('span', { class: 'muted' }, '已復原') : el('button', { class: 'btn', onclick: () => { $('d-history').close(); st.at = st.map ? st.map.path : ''; undo(b.id); } }, b.pending < b.moved ? `復原剩下 ${num(b.pending)} 個` : '復原'),
-    b.kind === 'clean' && !b.undone && b.pending ? el('button', { class: 'link', onclick: async (e) => { const t = e.currentTarget; try { await api('reveal', { path: join(b.root, '待清理') }); } catch { t.textContent = '「待清理」已經不在那裡了'; } } }, `在${finder()}顯示「待清理」`) : null,
+    b.kind === 'clean' && !b.undone && b.pending ? el('button', { class: 'link', onclick: async (e) => { const t = e.currentTarget; try { await api('reveal', { path: join(b.root, HOLD) }); } catch { t.textContent = '「待清理」已經不在那裡了'; } } }, `在${finder()}顯示「待清理」`) : null,
   ));
   if (more) rows.push(el('button', { class: 'btn', id: 'his-more', onclick: async (e) => {
     const btn = e.currentTarget;
@@ -1042,13 +1042,13 @@ function syncAI(was) {
 // 按下去之前就說會送出多少、大約多少錢。估不出來就老實說，不寫猜的金額
 function drawCost() {
   const s = st.info.settings, m = st.map, on = (!!st.scope || $('use-ai').checked) && !lacking();
-  const files = !m ? 0 : st.scope ? st.scope.rows.reduce((a, r) => a + (r.leaf && st.scope.on.has(r.i) ? r.files : 0), 0) : Math.min(m.loose, 3000);
+  const files = !m ? 0 : st.scope ? st.scope.rows.reduce((a, r) => a + (r.leaf && st.scope.on.has(r.i) ? r.files : 0), 0) : Math.min(m.loose, st.info.limits.items);
   $('cost').hidden = !on || !files;
   if ($('cost').hidden) return;
   // 內容給本機型號看的時候，分抽屜也是它做，什麼都不用付
   const out = $('use-peek').checked && s.peekTo === s.provider, local = $('use-peek').checked && !out && !!s.peekModel;
   const who = local ? 'ollama' : s.provider, model = local ? s.peekModel : s.profiles[who].model, x = Setup.info(who);
-  const free = x?.free && !/cloud/i.test(model), usd = Setup.dollars(who, model, Setup.guess(files, out ? Math.min(files, 300) : 0));
+  const free = x?.free && !/cloud/i.test(model), usd = Setup.dollars(who, model, Setup.guess(files, out ? Math.min(files, st.info.limits.peek) : 0));
   $('cost-text').textContent = free ? '在這台電腦上跑，不用付錢。'
     : `這次會送出 ${num(files)} 個檔名，` + (usd === null ? `費用由${s.provider === 'custom' ? '你填的服務' : ` ${x.by || x.name} `}照用量收，這裡估不出來。` : `估計${usd < 0.01 ? '' : '大約 '}${Setup.money(usd)}${x.plan ? `，${x.plan}` : ''}。`);
   $('cost-link').hidden = free || !x?.bill;
