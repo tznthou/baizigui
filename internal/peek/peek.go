@@ -74,7 +74,7 @@ func Private(name string) bool {
 	return privateExt.MatchString(name) || privateName.MatchString(name)
 }
 
-var vague = regexp.MustCompile(`(?i)^(img|dsc|dscf|dscn|pxl|mvimg|vid|gopr|image|photo|picture|scan|scanned|untitled|unnamed|unknown|download|document|doc|file|new|screen ?shot|line_album|messenger|received|未命名|未知|掃描|下載|文件|新文件|新增|圖片|照片|相片|影像|螢幕截圖|螢幕快照|截圖|檔案)?([ _.,()-]|\d|copy|副本|拷貝|上午|下午|am|pm|at|年|月|日)*$|^[0-9a-f-]{12,}$`)
+var vague = regexp.MustCompile(`(?i)^(img|dsc|dscf|dscn|pxl|mvimg|vid|gopr|image|photo|picture|scan|scanned|untitled|unnamed|unknown|download|document|doc|file|new|screen ?shot|line_album|messenger|received|未命名|未知|掃描|下載|文件|新文件|新增|圖片|照片|相片|影像|螢幕截圖|螢幕快照|螢幕擷取畫面|擷取|截圖|屏幕截图|截图|截屏|檔案)?([ _.,()-]|\d|copy|副本|拷貝|上午|下午|am|pm|at|年|月|日)*$|^[0-9a-f-]{12,}$`)
 
 // Vague 判斷檔名是不是看不出內容，例如 IMG_4210。這種檔案最需要看內容，所以排前面。
 func Vague(name string) bool {

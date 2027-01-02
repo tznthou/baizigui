@@ -131,7 +131,8 @@ func Installer(name string) bool {
 }
 
 var (
-	reShot     = regexp.MustCompile(`(?i)(螢幕截圖|螢幕快照|截圖|截屏|屏幕快照|^screen ?shot|^cleanshot|^simulator screen)`)
+	// 「螢幕擷取畫面」是 Windows 中文版的預設檔名，「擷取」是舊版剪取工具的。後者太短，要整個檔名都是它才算。
+	reShot     = regexp.MustCompile(`(?i)(螢幕截圖|螢幕快照|螢幕擷取畫面|截圖|截图|截屏|屏幕快照|^擷取[ \d()]*\.[a-z]+$|^screen ?shot|^cleanshot|^simulator screen)`)
 	reReceipt  = regexp.MustCompile(`(?i)(發票|收據|繳費|帳單|(^|[^a-z])(invoice|receipt|bill)([^a-z]|$))`)
 	reContract = regexp.MustCompile(`(?i)(合約|契約|協議書|(^|[^a-z])(contract|agreement|nda)([^a-z]|$))`)
 )

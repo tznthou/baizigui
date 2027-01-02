@@ -89,6 +89,33 @@ func TestSort沿用既有同義資料夾(t *testing.T) {
 	}
 }
 
+// Windows 的截圖名稱要和 Mac 的收在同一格；使用者自己開過「螢幕擷取畫面」資料夾就放那裡。
+func TestSort認得Windows的截圖(t *testing.T) {
+	for _, dir := range []string{"", "螢幕擷取畫面", "螢幕快照"} {
+		d, want := t.TempDir(), "螢幕截圖"
+		if dir != "" {
+			put(t, filepath.Join(d, dir, "x.png"), "1")
+			want = dir
+		}
+		for _, n := range []string{"螢幕擷取畫面 2024-06-22 213654.png", "擷取.PNG", "截圖 2026-12-30 上午9.00.12.png", "S__1.jpg", "IMG_2.jpg"} {
+			put(t, filepath.Join(d, n), "1")
+		}
+		p, err := Sort(context.Background(), d, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := drawers(p)
+		for _, n := range []string{"螢幕擷取畫面 2024-06-22 213654.png", "擷取.PNG", "截圖 2026-12-30 上午9.00.12.png"} {
+			if got[n] != want {
+				t.Errorf("%s 得到 %q，應該是 %q", n, got[n], want)
+			}
+		}
+		if got["S__1.jpg"] != "圖片" {
+			t.Errorf("不是截圖的照片跑到 %q", got["S__1.jpg"])
+		}
+	}
+}
+
 func TestSort超過上限會說(t *testing.T) {
 	d := t.TempDir()
 	for i := 0; i < MaxItems+3; i++ {

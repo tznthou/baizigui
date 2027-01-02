@@ -190,7 +190,7 @@ func (p *Plan) foldSingles() {
 }
 
 var aliases = map[string][]string{
-	kind.DrawerShot:      {"Screenshots", "Screenshot", "截圖"},
+	kind.DrawerShot:      {"Screenshots", "Screenshot", "截圖", "螢幕擷取畫面", "螢幕快照"},
 	kind.DrawerImage:     {"Images", "Pictures", "Photos", "照片", "圖檔"},
 	kind.DrawerVideo:     {"Videos", "Movies"},
 	kind.DrawerAudio:     {"Audio", "Music", "音樂"},

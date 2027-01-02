@@ -220,6 +220,7 @@ func Test只在雲端的檔案不碰(t *testing.T) {
 func Test看得出檔名沒意義(t *testing.T) {
 	for n, want := range map[string]bool{
 		"IMG_4210.png": true, "DSC00012 (1).jpg": true, "未命名.pdf": true, "20261103_120000.jpg": true, "螢幕截圖 2026-12-10 上午9.00.12.png": true,
+		"螢幕擷取畫面 2024-06-22 213654.png": true, "螢幕擷取畫面 (3).png": true, "擷取.PNG": true, "屏幕截图 2024-06-22 213654.png": true, "擷取重點.png": false, "螢幕擷取畫面 登入錯誤.png": false,
 		"3f2a9c1be77d40aa.pdf": true, "scan0001.pdf": true, "下載 (3).pdf": true, "Screenshot 2026-12-01 at 9.41.00 AM.png": true,
 		"電費帳單 2026-11.pdf": false, "IMG 京都.png": false, "invoice_apple_1203.pdf": false, "讀書筆記.md": false, "newsletter.pdf": false, "decade.txt": false,
 	} {
